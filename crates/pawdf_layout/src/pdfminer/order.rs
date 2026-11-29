@@ -295,7 +295,7 @@ mod tests {
             bbox: Rect { x0, y0, x1, y1 },
             ..block(0., 0.)
         };
-        // 0 and 1 are the closest pair, but 2 overlaps their union. Merging them first
+        // 0 and 2 are the closest pair, but 1 overlaps their union. Merging them first
         // would give [0, 2, 1].
         let blocks = [
             at(0., 40., 60., 70.),
