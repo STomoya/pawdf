@@ -1,9 +1,12 @@
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyIndexError, PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{
+    PyException, PyIndexError, PyOverflowError, PyRuntimeError, PyTypeError, PyValueError,
+};
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyList, PyRange, PyTuple};
 
 use pawdf_layout as layout;
@@ -98,10 +101,13 @@ fn image_kind(d: &r::ImageData) -> &'static str {
     }
 }
 
-fn image_bytes(d: &r::ImageData) -> &[u8] {
+fn take_image_bytes(d: &mut r::ImageData) -> Vec<u8> {
     match d {
-        r::ImageData::Samples(b) | r::ImageData::Jpeg(b) | r::ImageData::Jpx(b) => b,
-        r::ImageData::Jbig2 { data, .. } | r::ImageData::Ccitt { data, .. } => data,
+        r::ImageData::Samples(b)
+        | r::ImageData::Jpeg(b)
+        | r::ImageData::Jpx(b)
+        | r::ImageData::Jbig2 { data: b, .. }
+        | r::ImageData::Ccitt { data: b, .. } => std::mem::take(b),
     }
 }
 
@@ -259,26 +265,98 @@ impl<T> Deref for Shared<T> {
     }
 }
 
+/// Builds outside the cell's lock: allocating can run the garbage collector, and a hook reading
+/// the same attribute would deadlock on that lock. The first list stored wins.
+fn cached_list(
+    py: Python<'_>,
+    cell: &PyOnceLock<Py<PyList>>,
+    build: impl FnOnce() -> PyResult<Py<PyList>>,
+) -> PyResult<Py<PyList>> {
+    if let Some(list) = cell.get(py) {
+        return Ok(list.clone_ref(py));
+    }
+    let built = build()?;
+    Ok(match cell.set(py, built.clone_ref(py)) {
+        Ok(()) => built,
+        Err(_) => cell.get(py).map_or(built, |list| list.clone_ref(py)),
+    })
+}
+
 fn shared_list<T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
     py: Python<'_>,
+    cell: &PyOnceLock<Py<PyList>>,
     content: &Arc<r::PageContent>,
     items: fn(&r::PageContent) -> &[T],
     wrap: fn(Shared<T>) -> W,
 ) -> PyResult<Py<PyList>> {
-    let objs = (0..items(content).len())
-        .map(|index| {
-            let content = Arc::clone(content);
-            Py::new(
-                py,
-                wrap(Shared {
-                    content,
-                    items,
-                    index,
-                }),
-            )
+    cached_list(py, cell, || {
+        let objs = (0..items(content).len())
+            .map(|index| {
+                let content = Arc::clone(content);
+                Py::new(
+                    py,
+                    wrap(Shared {
+                        content,
+                        items,
+                        index,
+                    }),
+                )
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(PyList::new(py, objs)?.unbind())
+    })
+}
+
+/// A Python object built from Rust data on first access. The data is moved into it, not kept
+/// alongside.
+struct Lazy<S, O> {
+    source: Mutex<Option<S>>,
+    built: PyOnceLock<O>,
+}
+
+impl<S, O> Lazy<S, O> {
+    fn new(source: S) -> Self {
+        Lazy {
+            source: Mutex::new(Some(source)),
+            built: PyOnceLock::new(),
+        }
+    }
+
+    fn get(&self, py: Python<'_>, build: impl FnOnce(S) -> PyResult<O>) -> PyResult<&O> {
+        self.built.get_or_try_init(py, || {
+            let source = self
+                .source
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            // Only an earlier failed build leaves neither the data nor the object.
+            build(source.ok_or_else(|| PyRuntimeError::new_err("lost after an earlier error"))?)
         })
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(PyList::new(py, objs)?.unbind())
+    }
+}
+
+/// A child list built on first access, with its length known before.
+struct LazyList<T> {
+    len: usize,
+    list: Lazy<Vec<T>, Py<PyList>>,
+}
+
+impl<T> LazyList<T> {
+    fn new(items: Vec<T>) -> Self {
+        LazyList {
+            len: items.len(),
+            list: Lazy::new(items),
+        }
+    }
+
+    fn get<W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
+        &self,
+        py: Python<'_>,
+        wrap: fn(T) -> W,
+    ) -> PyResult<Py<PyList>> {
+        let built = self.list.get(py, |items| list(py, items, wrap))?;
+        Ok(built.clone_ref(py))
+    }
 }
 
 /// One shown character code.
@@ -474,47 +552,73 @@ fn decode_tuple<'py>(
         .transpose()
 }
 
+/// Moves the image bytes to Python once.
+fn moved_bytes(py: Python<'_>, cell: &Lazy<Vec<u8>, Py<PyBytes>>) -> PyResult<Py<PyBytes>> {
+    let built = cell.get(py, |bytes| {
+        // `new_with` returns `MemoryError` where `new` panics.
+        let copy = PyBytes::new_with(py, bytes.len(), |out| {
+            out.copy_from_slice(&bytes);
+            Ok(())
+        })?;
+        Ok(copy.unbind())
+    })?;
+    Ok(built.clone_ref(py))
+}
+
 /// A soft mask (`/SMask`) image.
 #[pyclass(frozen, module = "pawdf._core")]
-struct SoftMask(r::SoftMask);
+struct SoftMask {
+    /// Its bytes are moved into `data`; the variant stays for `kind`.
+    mask: r::SoftMask,
+    data: Lazy<Vec<u8>, Py<PyBytes>>,
+}
+
+impl SoftMask {
+    fn new(mut mask: r::SoftMask) -> Self {
+        SoftMask {
+            data: Lazy::new(take_image_bytes(&mut mask.data)),
+            mask,
+        }
+    }
+}
 
 #[pymethods]
 impl SoftMask {
     #[getter]
     fn width(&self) -> u32 {
-        self.0.width
+        self.mask.width
     }
 
     #[getter]
     fn height(&self) -> u32 {
-        self.0.height
+        self.mask.height
     }
 
     #[getter]
     fn bpc(&self) -> u8 {
-        self.0.bpc
+        self.mask.bpc
     }
 
     #[getter]
     fn decode<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        decode_tuple(py, &self.0.decode)
+        decode_tuple(py, &self.mask.decode)
     }
 
     #[getter]
     fn kind(&self) -> &'static str {
-        image_kind(&self.0.data)
+        image_kind(&self.mask.data)
     }
 
     #[getter]
-    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, image_bytes(&self.0.data))
+    fn data(&self, py: Python<'_>) -> PyResult<Py<PyBytes>> {
+        moved_bytes(py, &self.data)
     }
 
     fn __repr__(&self) -> String {
         format!(
             "SoftMask(width={}, height={}, kind={:?})",
-            self.0.width,
-            self.0.height,
+            self.mask.width,
+            self.mask.height,
             self.kind()
         )
     }
@@ -522,53 +626,68 @@ impl SoftMask {
 
 /// A placed image.
 #[pyclass(frozen, module = "pawdf._core")]
-struct Image(r::Image);
+struct Image {
+    /// Its `smask` and data bytes are moved into the fields below.
+    image: r::Image,
+    data: Lazy<Vec<u8>, Py<PyBytes>>,
+    smask: Lazy<Option<r::SoftMask>, Option<Py<SoftMask>>>,
+}
+
+impl Image {
+    fn new(mut image: r::Image) -> Self {
+        Image {
+            smask: Lazy::new(image.smask.take()),
+            data: Lazy::new(take_image_bytes(&mut image.data)),
+            image,
+        }
+    }
+}
 
 #[pymethods]
 impl Image {
     #[getter]
     fn name(&self) -> Option<&str> {
-        self.0.name.as_deref()
+        self.image.name.as_deref()
     }
 
     #[getter]
     fn inline(&self) -> bool {
-        self.0.inline
+        self.image.inline
     }
 
     #[getter]
     fn ctm(&self) -> Matrix6 {
-        matrix(self.0.ctm)
+        matrix(self.image.ctm)
     }
 
     #[getter]
     fn bbox(&self) -> Rect4 {
-        rect(self.0.bbox)
+        rect(self.image.bbox)
     }
 
     #[getter]
     fn width(&self) -> u32 {
-        self.0.width
+        self.image.width
     }
 
     #[getter]
     fn height(&self) -> u32 {
-        self.0.height
+        self.image.height
     }
 
     #[getter]
     fn bpc(&self) -> u8 {
-        self.0.bpc
+        self.image.bpc
     }
 
     #[getter]
     fn color_space(&self) -> Option<&'static str> {
-        self.0.color_space.as_ref().map(space_name)
+        self.image.color_space.as_ref().map(space_name)
     }
 
     #[getter]
     fn indexed<'py>(&self, py: Python<'py>) -> Option<(&'static str, u8, Bound<'py, PyBytes>)> {
-        match &self.0.color_space {
+        match &self.image.color_space {
             Some(r::ColorSpace::Indexed {
                 base,
                 hival,
@@ -580,27 +699,27 @@ impl Image {
 
     #[getter]
     fn image_mask(&self) -> bool {
-        self.0.image_mask
+        self.image.image_mask
     }
 
     #[getter]
     fn decode<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        decode_tuple(py, &self.0.decode)
+        decode_tuple(py, &self.image.decode)
     }
 
     #[getter]
     fn kind(&self) -> &'static str {
-        image_kind(&self.0.data)
+        image_kind(&self.image.data)
     }
 
     #[getter]
-    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, image_bytes(&self.0.data))
+    fn data(&self, py: Python<'_>) -> PyResult<Py<PyBytes>> {
+        moved_bytes(py, &self.data)
     }
 
     #[getter]
     fn jbig2_globals<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyBytes>> {
-        match &self.0.data {
+        match &self.image.data {
             r::ImageData::Jbig2 {
                 globals: Some(g), ..
             } => Some(PyBytes::new(py, g)),
@@ -610,7 +729,7 @@ impl Image {
 
     #[getter]
     fn ccitt<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
-        let r::ImageData::Ccitt { params: p, .. } = &self.0.data else {
+        let r::ImageData::Ccitt { params: p, .. } = &self.image.data else {
             return Ok(None);
         };
         let d = pyo3::types::PyDict::new(py);
@@ -625,26 +744,30 @@ impl Image {
     }
 
     #[getter]
-    fn smask(&self) -> Option<SoftMask> {
-        self.0.smask.clone().map(SoftMask)
+    fn smask(&self, py: Python<'_>) -> PyResult<Option<Py<SoftMask>>> {
+        let built = self.smask.get(py, |mask| {
+            mask.map(|mask| Py::new(py, SoftMask::new(mask)))
+                .transpose()
+        })?;
+        Ok(built.as_ref().map(|m| m.clone_ref(py)))
     }
 
     #[getter]
     fn clip(&self) -> Option<Rect4> {
-        self.0.clip.map(rect)
+        self.image.clip.map(rect)
     }
 
     #[getter]
     fn hidden(&self) -> bool {
-        self.0.hidden
+        self.image.hidden
     }
 
     fn __repr__(&self) -> String {
         format!(
             "Image(name={:?}, width={}, height={}, kind={:?})",
-            self.0.name,
-            self.0.width,
-            self.0.height,
+            self.image.name,
+            self.image.width,
+            self.image.height,
             self.kind()
         )
     }
@@ -657,16 +780,11 @@ struct PageContent {
     /// `r::Page`, which would keep the whole document alive.
     geometry: Geometry,
     data: Arc<r::PageContent>,
-    #[pyo3(get)]
-    glyphs: Py<PyList>,
-    #[pyo3(get)]
-    paths: Py<PyList>,
-    #[pyo3(get)]
-    images: Py<PyList>,
-    #[pyo3(get)]
-    fonts: Py<PyList>,
-    #[pyo3(get)]
-    marked_contents: Py<PyList>,
+    glyphs: PyOnceLock<Py<PyList>>,
+    paths: PyOnceLock<Py<PyList>>,
+    images: LazyList<r::Image>,
+    fonts: LazyList<r::FontInfo>,
+    marked_contents: PyOnceLock<Py<PyList>>,
     #[pyo3(get)]
     diagnostics: Py<PyList>,
 }
@@ -749,14 +867,45 @@ fn list<T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
 
 #[pymethods]
 impl PageContent {
+    #[getter]
+    fn glyphs(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        shared_list(py, &self.glyphs, &self.data, |c| &c.glyphs, Glyph)
+    }
+
+    #[getter]
+    fn paths(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        shared_list(py, &self.paths, &self.data, |c| &c.paths, Path)
+    }
+
+    #[getter]
+    fn images(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.images.get(py, Image::new)
+    }
+
+    #[getter]
+    fn fonts(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.fonts.get(py, FontInfo)
+    }
+
+    #[getter]
+    fn marked_contents(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        shared_list(
+            py,
+            &self.marked_contents,
+            &self.data,
+            |c| &c.marked_contents,
+            MarkedContent,
+        )
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "PageContent(glyphs={}, paths={}, images={}, fonts={}, marked_contents={}, diagnostics={})",
-            self.glyphs.bind(py).len(),
-            self.paths.bind(py).len(),
-            self.images.bind(py).len(),
-            self.fonts.bind(py).len(),
-            self.marked_contents.bind(py).len(),
+            self.data.glyphs.len(),
+            self.data.paths.len(),
+            self.images.len,
+            self.fonts.len,
+            self.data.marked_contents.len(),
             self.diagnostics.bind(py).len()
         )
     }
@@ -864,54 +1013,17 @@ impl Outline {
 /// One structure element of a tagged PDF.
 #[pyclass(frozen, module = "pawdf._core")]
 struct StructElement {
-    #[pyo3(get)]
-    role: String,
-    #[pyo3(get)]
-    standard: String,
-    #[pyo3(get)]
-    title: Option<String>,
-    #[pyo3(get)]
-    alt: Option<String>,
-    #[pyo3(get)]
-    actual_text: Option<String>,
-    #[pyo3(get)]
-    lang: Option<String>,
-    #[pyo3(get)]
-    expansion: Option<String>,
-    #[pyo3(get)]
-    page: Option<usize>,
-    #[pyo3(get)]
-    row_span: u32,
-    #[pyo3(get)]
-    col_span: u32,
-    #[pyo3(get)]
-    children: Py<PyList>,
+    element: Arc<r::StructElement>,
+    children: PyOnceLock<Py<PyList>>,
 }
 
-/// Recurses once per nesting level, which the reader caps.
-fn struct_element(py: Python<'_>, e: r::StructElement) -> PyResult<StructElement> {
-    let kids = e
-        .children
-        .into_iter()
-        .map(|k| match k {
-            r::StructKid::Element(e) => Ok(Py::new(py, struct_element(py, e)?)?.into_any()),
-            r::StructKid::MarkedContent(m) => Ok(Py::new(py, MarkedContentRef(m))?.into_any()),
-            r::StructKid::Object(o) => Ok(Py::new(py, ObjectRef(o))?.into_any()),
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(StructElement {
-        role: e.role,
-        standard: e.standard,
-        title: e.title,
-        alt: e.alt,
-        actual_text: e.actual_text,
-        lang: e.lang,
-        expansion: e.expansion,
-        page: e.page,
-        row_span: e.row_span,
-        col_span: e.col_span,
-        children: PyList::new(py, kids)?.unbind(),
-    })
+impl StructElement {
+    fn new(element: &Arc<r::StructElement>) -> Self {
+        StructElement {
+            element: Arc::clone(element),
+            children: PyOnceLock::new(),
+        }
+    }
 }
 
 fn opt_usize(v: Option<usize>) -> String {
@@ -920,13 +1032,82 @@ fn opt_usize(v: Option<usize>) -> String {
 
 #[pymethods]
 impl StructElement {
+    #[getter]
+    fn role(&self) -> &str {
+        &self.element.role
+    }
+
+    #[getter]
+    fn standard(&self) -> &str {
+        &self.element.standard
+    }
+
+    #[getter]
+    fn title(&self) -> Option<&str> {
+        self.element.title.as_deref()
+    }
+
+    #[getter]
+    fn alt(&self) -> Option<&str> {
+        self.element.alt.as_deref()
+    }
+
+    #[getter]
+    fn actual_text(&self) -> Option<&str> {
+        self.element.actual_text.as_deref()
+    }
+
+    #[getter]
+    fn lang(&self) -> Option<&str> {
+        self.element.lang.as_deref()
+    }
+
+    #[getter]
+    fn expansion(&self) -> Option<&str> {
+        self.element.expansion.as_deref()
+    }
+
+    #[getter]
+    fn page(&self) -> Option<usize> {
+        self.element.page
+    }
+
+    #[getter]
+    fn row_span(&self) -> u32 {
+        self.element.row_span
+    }
+
+    #[getter]
+    fn col_span(&self) -> u32 {
+        self.element.col_span
+    }
+
+    #[getter]
+    fn children(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        cached_list(py, &self.children, || {
+            let kids = self
+                .element
+                .children
+                .iter()
+                .map(|k| match k {
+                    r::StructKid::Element(e) => Ok(Py::new(py, StructElement::new(e))?.into_any()),
+                    r::StructKid::MarkedContent(m) => {
+                        Ok(Py::new(py, MarkedContentRef(m.clone()))?.into_any())
+                    }
+                    r::StructKid::Object(o) => Ok(Py::new(py, ObjectRef(o.clone()))?.into_any()),
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok(PyList::new(py, kids)?.unbind())
+        })
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
             "StructElement(role={}, standard={}, page={}, children={})",
-            self.role.clone().into_pyobject(py)?.repr()?,
-            self.standard.clone().into_pyobject(py)?.repr()?,
-            opt_usize(self.page),
-            self.children.bind(py).len()
+            self.role().into_pyobject(py)?.repr()?,
+            self.standard().into_pyobject(py)?.repr()?,
+            opt_usize(self.element.page),
+            self.element.children.len()
         ))
     }
 }
@@ -998,20 +1179,31 @@ impl ObjectRef {
 /// The logical structure tree of a tagged PDF.
 #[pyclass(frozen, module = "pawdf._core")]
 struct StructTree {
-    #[pyo3(get)]
-    roots: Py<PyList>,
+    tree: r::StructTree,
+    roots: PyOnceLock<Py<PyList>>,
     #[pyo3(get)]
     diagnostics: Py<PyList>,
-    /// Kept for `layout_tables_tagged`, so the tree is not converted back from Python.
-    tree: r::StructTree,
 }
 
 #[pymethods]
 impl StructTree {
+    #[getter]
+    fn roots(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        cached_list(py, &self.roots, || {
+            let roots = self
+                .tree
+                .roots
+                .iter()
+                .map(|e| Py::new(py, StructElement::new(e)))
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok(PyList::new(py, roots)?.unbind())
+        })
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "StructTree(roots={}, diagnostics={})",
-            self.roots.bind(py).len(),
+            self.tree.roots.len(),
             self.diagnostics.bind(py).len()
         )
     }
@@ -1243,14 +1435,18 @@ struct Line {
     orientation: &'static str,
     #[pyo3(get)]
     text: String,
-    #[pyo3(get)]
-    words: Py<PyList>,
+    words: LazyList<layout::Word>,
     #[pyo3(get)]
     glyphs: Vec<usize>,
 }
 
 #[pymethods]
 impl Line {
+    #[getter]
+    fn words(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.words.get(py, word)
+    }
+
     fn __repr__(&self) -> String {
         format!("Line(text={:?}, bbox={:?})", self.text, self.bbox)
     }
@@ -1265,18 +1461,20 @@ struct Block {
     orientation: &'static str,
     #[pyo3(get)]
     text: String,
-    #[pyo3(get)]
-    lines: Py<PyList>,
+    lines: LazyList<layout::Line>,
 }
 
 #[pymethods]
 impl Block {
-    fn __repr__(&self, py: Python<'_>) -> String {
+    #[getter]
+    fn lines(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.lines.get(py, line)
+    }
+
+    fn __repr__(&self) -> String {
         format!(
             "Block(lines={}, bbox={:?}, text={:?})",
-            self.lines.bind(py).len(),
-            self.bbox,
-            self.text
+            self.lines.len, self.bbox, self.text
         )
     }
 }
@@ -1284,59 +1482,52 @@ impl Block {
 /// The blocks of one page, in reading order.
 #[pyclass(frozen, module = "pawdf._core")]
 struct Layout {
-    #[pyo3(get)]
-    blocks: Py<PyList>,
+    blocks: LazyList<layout::Block>,
     #[pyo3(get)]
     diagnostics: Py<PyList>,
 }
 
 #[pymethods]
 impl Layout {
+    #[getter]
+    fn blocks(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.blocks.get(py, block)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "Layout(blocks={}, diagnostics={})",
-            self.blocks.bind(py).len(),
+            self.blocks.len,
             self.diagnostics.bind(py).len()
         )
     }
 }
 
-fn line(py: Python<'_>, l: layout::Line) -> PyResult<Line> {
-    let words = l
-        .words
-        .into_iter()
-        .map(|w| {
-            Py::new(
-                py,
-                Word {
-                    bbox: rect(w.bbox),
-                    text: w.text,
-                    glyphs: w.glyphs,
-                },
-            )
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(Line {
+fn word(w: layout::Word) -> Word {
+    Word {
+        bbox: rect(w.bbox),
+        text: w.text,
+        glyphs: w.glyphs,
+    }
+}
+
+fn line(l: layout::Line) -> Line {
+    Line {
         bbox: rect(l.bbox),
         orientation: orientation(l.orientation),
         text: l.text,
-        words: PyList::new(py, words)?.unbind(),
+        words: LazyList::new(l.words),
         glyphs: l.glyphs,
-    })
+    }
 }
 
-fn block(py: Python<'_>, b: layout::Block) -> PyResult<Block> {
-    let lines = b
-        .lines
-        .into_iter()
-        .map(|l| Py::new(py, line(py, l)?))
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(Block {
+fn block(b: layout::Block) -> Block {
+    Block {
         bbox: rect(b.bbox),
         orientation: orientation(b.orientation),
         text: b.text,
-        lines: PyList::new(py, lines)?.unbind(),
-    })
+        lines: LazyList::new(b.lines),
+    }
 }
 
 /// The page's reading diagnostics as Python objects, built once and shared by every layout
@@ -1348,17 +1539,12 @@ fn shared_diagnostics(py: Python<'_>, read: Vec<r::Diagnostic>) -> PyResult<Vec<
 }
 
 fn layout_result(py: Python<'_>, read: &[Py<Diagnostic>], l: layout::Layout) -> PyResult<Layout> {
-    let blocks = l
-        .blocks
-        .into_iter()
-        .map(|b| Py::new(py, block(py, b)?))
-        .collect::<PyResult<Vec<_>>>()?;
     let mut diags: Vec<_> = read.iter().map(|d| d.clone_ref(py)).collect();
     for d in l.diagnostics {
         diags.push(Py::new(py, Diagnostic(d))?);
     }
     Ok(Layout {
-        blocks: PyList::new(py, blocks)?.unbind(),
+        blocks: LazyList::new(l.blocks),
         diagnostics: PyList::new(py, diags)?.unbind(),
     })
 }
@@ -1516,18 +1702,20 @@ struct Table {
     rows: usize,
     #[pyo3(get)]
     cols: usize,
-    #[pyo3(get)]
-    cells: Py<PyList>,
+    cells: LazyList<layout::table::Cell>,
 }
 
 #[pymethods]
 impl Table {
-    fn __repr__(&self, py: Python<'_>) -> String {
+    #[getter]
+    fn cells(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.cells.get(py, cell)
+    }
+
+    fn __repr__(&self) -> String {
         format!(
             "Table(rows={}, cols={}, cells={})",
-            self.rows,
-            self.cols,
-            self.cells.bind(py).len()
+            self.rows, self.cols, self.cells.len
         )
     }
 }
@@ -1547,12 +1735,19 @@ struct Cell {
     header: bool,
     #[pyo3(get)]
     bbox: Option<Rect4>,
-    #[pyo3(get)]
-    layout: Py<Layout>,
+    layout: Lazy<layout::Layout, Py<Layout>>,
 }
 
 #[pymethods]
 impl Cell {
+    #[getter]
+    fn layout(&self, py: Python<'_>) -> PyResult<Py<Layout>> {
+        let built = self
+            .layout
+            .get(py, |l| Py::new(py, layout_result(py, &[], l)?))?;
+        Ok(built.clone_ref(py))
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Cell(row={}, col={}, row_span={}, col_span={}, header={})",
@@ -1568,20 +1763,45 @@ impl Cell {
 /// The tables found on one page.
 #[pyclass(frozen, module = "pawdf._core")]
 struct Tables {
-    #[pyo3(get)]
-    tables: Py<PyList>,
+    tables: LazyList<layout::table::Table>,
     #[pyo3(get)]
     diagnostics: Py<PyList>,
 }
 
 #[pymethods]
 impl Tables {
+    #[getter]
+    fn tables(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        self.tables.get(py, table)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "Tables(tables={}, diagnostics={})",
-            self.tables.bind(py).len(),
+            self.tables.len,
             self.diagnostics.bind(py).len()
         )
+    }
+}
+
+fn cell(c: layout::table::Cell) -> Cell {
+    Cell {
+        row: c.row,
+        col: c.col,
+        row_span: c.row_span,
+        col_span: c.col_span,
+        header: c.header,
+        bbox: c.bbox.map(rect),
+        layout: Lazy::new(c.layout),
+    }
+}
+
+fn table(t: layout::table::Table) -> Table {
+    Table {
+        bbox: rect(t.bbox),
+        rows: t.rows,
+        cols: t.cols,
+        cells: LazyList::new(t.cells),
     }
 }
 
@@ -1591,42 +1811,9 @@ fn tables_result(
     mut read: Vec<r::Diagnostic>,
     t: layout::table::Tables,
 ) -> PyResult<Tables> {
-    let tables = t
-        .tables
-        .into_iter()
-        .map(|t| {
-            let cells = t
-                .cells
-                .into_iter()
-                .map(|c| {
-                    Py::new(
-                        py,
-                        Cell {
-                            row: c.row,
-                            col: c.col,
-                            row_span: c.row_span,
-                            col_span: c.col_span,
-                            header: c.header,
-                            bbox: c.bbox.map(rect),
-                            layout: Py::new(py, layout_result(py, &[], c.layout)?)?,
-                        },
-                    )
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            Py::new(
-                py,
-                Table {
-                    bbox: rect(t.bbox),
-                    rows: t.rows,
-                    cols: t.cols,
-                    cells: PyList::new(py, cells)?.unbind(),
-                },
-            )
-        })
-        .collect::<PyResult<Vec<_>>>()?;
     read.extend(t.diagnostics);
     Ok(Tables {
-        tables: PyList::new(py, tables)?.unbind(),
+        tables: LazyList::new(t.tables),
         diagnostics: diagnostics(py, read)?,
     })
 }
@@ -1813,11 +2000,11 @@ impl Page {
         let data = Arc::new(data);
         Ok(PageContent {
             geometry: Geometry::of(&self.0),
-            glyphs: shared_list(py, &data, |c| &c.glyphs, Glyph)?,
-            paths: shared_list(py, &data, |c| &c.paths, Path)?,
-            images: list(py, images, Image)?,
-            fonts: list(py, fonts, FontInfo)?,
-            marked_contents: shared_list(py, &data, |c| &c.marked_contents, MarkedContent)?,
+            glyphs: PyOnceLock::new(),
+            paths: PyOnceLock::new(),
+            images: LazyList::new(images),
+            fonts: LazyList::new(fonts),
+            marked_contents: PyOnceLock::new(),
             diagnostics: diagnostics(py, data.diagnostics.clone())?,
             data,
         })
@@ -2014,14 +2201,8 @@ impl Document {
     /// Releases the GIL while parsing.
     fn structure_tree(&self, py: Python<'_>) -> PyResult<StructTree> {
         let t = py.detach(|| self.0.structure_tree());
-        let roots = t
-            .roots
-            .iter()
-            .cloned()
-            .map(|e| Py::new(py, struct_element(py, e)?))
-            .collect::<PyResult<Vec<_>>>()?;
         Ok(StructTree {
-            roots: PyList::new(py, roots)?.unbind(),
+            roots: PyOnceLock::new(),
             diagnostics: diagnostics(py, t.diagnostics.clone())?,
             tree: t,
         })
