@@ -255,7 +255,6 @@ fn run(mode: &str, data: &[u8]) -> Res<String> {
             let pages = pages(&d)?;
             let params = pdfminer::Params::default();
             let tree = d.structure_tree();
-            let empty = PageContent::default();
             let full = time(|| {
                 for (i, (p, c)) in pages.iter().enumerate() {
                     black_box(table::tagged(
@@ -271,13 +270,13 @@ fn run(mode: &str, data: &[u8]) -> Res<String> {
                 }
                 Ok(())
             })?;
-            // No glyphs: what is left is the structure-tree walk.
+            // A page no element is on: every table is skipped, leaving the structure-tree walk.
             let walk = time(|| {
-                for (i, (p, _)) in pages.iter().enumerate() {
+                for (i, (p, c)) in pages.iter().enumerate() {
                     black_box(table::tagged(
-                        &empty,
+                        c,
                         &tree,
-                        i,
+                        pages.len() + i,
                         p.media_box(),
                         p.rotate(),
                         &p.display_matrix(),
@@ -287,7 +286,7 @@ fn run(mode: &str, data: &[u8]) -> Res<String> {
                 }
                 Ok(())
             })?;
-            format!("all pages {full:?} empty content {walk:?}")
+            format!("all pages {full:?} off page {walk:?}")
         }
         "annots" => {
             let d = doc()?;

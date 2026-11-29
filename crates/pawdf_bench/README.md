@@ -19,7 +19,7 @@ command line; never commit them.
 | `firstcontent` | content on a fresh document, font loading included |
 | `flow` | `analyze` with default params vs `boxes_flow = None` (reading-order cost) |
 | `cells` | borderless table and cell counts (empty, one line) with analyze vs borderless cost |
-| `tagged` | `table::tagged` over all pages, and with empty content (tree-walk cost) |
+| `tagged` | `table::tagged` over all pages, and with every table off the page (tree-walk cost) |
 | `annots` | annotations on all pages |
 | `docapi` | outline, form fields, structure tree |
 

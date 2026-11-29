@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use pawdf_reader::{
-    MarkedContentRef, Matrix, PageContent, Rect, Rotation, StructElement, StructKid, StructTree,
-};
+use pawdf_reader::{Matrix, PageContent, Rect, Rotation, StructElement, StructKid, StructTree};
 
 use super::{Cell, Table, Tables, finite, overlaps, union};
 use crate::Error;
@@ -50,12 +48,20 @@ pub fn tagged(
                 .push(m.glyphs.clone());
         }
     }
+    // No sequences, so no table has content here and the tree need not be walked.
+    if sequences.is_empty() {
+        return Ok(Tables {
+            tables: Vec::new(),
+            diagnostics: Vec::new(),
+        });
+    }
     let mut tables = Vec::new();
     for e in &tree.roots {
         find_tables(e, &mut tables);
     }
     let mut kept = Vec::new();
-    for p in tables.iter().filter_map(|t| place(t, page, &sequences)) {
+    let here = tables.into_iter().filter(|t| on_page(t, page, &sequences));
+    for p in here.filter_map(|t| place(t, page, &sequences)) {
         let boxes: Vec<_> = p
             .cells
             .iter()
@@ -130,14 +136,45 @@ fn elements(e: &StructElement) -> impl Iterator<Item = &StructElement> {
     })
 }
 
-fn marked_refs<'a>(e: &'a StructElement, out: &mut Vec<&'a MarkedContentRef>) {
-    for k in &e.children {
-        match k {
-            StructKid::Element(e) => marked_refs(e, out),
-            StructKid::MarkedContent(m) => out.push(m),
-            StructKid::Object(_) => {}
+/// The `TR` rows of a table, directly or in `THead`, `TBody` or `TFoot`.
+fn rows(table: &StructElement) -> impl Iterator<Item = &StructElement> {
+    elements(table).flat_map(|e| {
+        let row = (e.standard == "TR").then_some(e);
+        let section = matches!(e.standard.as_str(), "THead" | "TBody" | "TFoot")
+            .then(|| elements(e).filter(|r| r.standard == "TR"));
+        row.into_iter().chain(section.into_iter().flatten())
+    })
+}
+
+fn row_cells(row: &StructElement) -> impl Iterator<Item = &StructElement> {
+    elements(row).filter(|c| matches!(c.standard.as_str(), "TH" | "TD"))
+}
+
+/// Calls `f` with the glyph ranges of each sequence under `e` on `page`, in tree order, until it
+/// returns true; whether it did.
+fn any_sequence(
+    e: &StructElement,
+    page: usize,
+    sequences: &Sequences,
+    f: &mut impl FnMut(&[Range<usize>]) -> bool,
+) -> bool {
+    e.children.iter().any(|k| match k {
+        StructKid::Element(e) => any_sequence(e, page, sequences, f),
+        StructKid::MarkedContent(m) => {
+            m.page == Some(page)
+                && sequences
+                    .get(&(m.stream.map(|r| r.num), m.mcid))
+                    .is_some_and(|s| f(s))
         }
-    }
+        StructKid::Object(_) => false,
+    })
+}
+
+/// Whether any cell of the table has content on `page`, without allocating.
+fn on_page(table: &StructElement, page: usize, sequences: &Sequences) -> bool {
+    rows(table)
+        .flat_map(row_cells)
+        .any(|c| any_sequence(c, page, sequences, &mut |_| true))
 }
 
 struct Part {
@@ -163,26 +200,21 @@ type Sequences = HashMap<(Option<u32>, u32), Vec<Range<usize>>>;
 /// Places the table's cells on its grid and keeps the rows with content on `page`; `None` when
 /// no row has.
 fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Part> {
-    let rows: Vec<&StructElement> = elements(table)
-        .flat_map(|e| match e.standard.as_str() {
-            "TR" => vec![e],
-            "THead" | "TBody" | "TFoot" => elements(e).filter(|r| r.standard == "TR").collect(),
-            _ => vec![],
-        })
-        .collect();
+    let rows: Vec<&StructElement> = rows(table).collect();
     // Cells spanning down from rows above: the row they end before, and their columns.
-    // ponytail: each placement scans the open spans, O(cells × spans) at worst; use an
-    // interval tree if huge tagged tables get slow.
+    // ponytail: each column jump scans the open spans, O(cells × spans²) at worst; sweep them
+    // in column order if huge tagged tables get slow.
     let mut spanning: Vec<(usize, Range<usize>)> = Vec::new();
     let mut cols = 0;
     let mut cells = Vec::new();
+    let mut in_row = Vec::new();
+    let mut opened = Vec::new();
+    let mut ranges = Vec::new();
     for (r, row) in rows.iter().enumerate() {
         spanning.retain(|(until, _)| *until > r);
         let mut col = 0;
-        let mut row_cells = Vec::new();
-        let mut opened = Vec::new();
         let mut here = false;
-        for cell in elements(row).filter(|c| matches!(c.standard.as_str(), "TH" | "TD")) {
+        for cell in row_cells(row) {
             while let Some((_, t)) = spanning.iter().find(|(_, t)| t.contains(&col)) {
                 col = t.end;
             }
@@ -192,31 +224,27 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
             if row_span > 1 {
                 opened.push((r + row_span, col..end));
             }
-            let mut refs = Vec::new();
-            marked_refs(cell, &mut refs);
-            let ranges: Vec<_> = refs
-                .into_iter()
-                .filter(|m| m.page == Some(page))
-                .filter_map(|m| sequences.get(&(m.stream.map(|r| r.num), m.mcid)))
-                .flatten()
-                .cloned()
-                .collect();
+            any_sequence(cell, page, sequences, &mut |s| {
+                ranges.extend_from_slice(s);
+                false
+            });
             here |= !ranges.is_empty();
-            row_cells.push(RawCell {
+            in_row.push(RawCell {
                 row: r,
                 col,
                 row_span,
                 col_span,
                 header: cell.standard == "TH",
-                glyphs: merge(ranges),
+                glyphs: merge(&mut ranges),
             });
             cols = cols.max(end);
             col = end;
         }
-        spanning.extend(opened);
+        spanning.append(&mut opened);
         if here {
-            cells.extend(row_cells);
+            cells.append(&mut in_row);
         }
+        in_row.clear();
     }
     (!cells.is_empty()).then_some(Part {
         rows: rows.len(),
@@ -225,11 +253,11 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
     })
 }
 
-fn merge(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+fn merge(ranges: &mut Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.retain(|r| !r.is_empty());
     ranges.sort_unstable_by_key(|r| (r.start, r.end));
     let mut out: Vec<Range<usize>> = Vec::new();
-    for r in ranges {
+    for r in ranges.drain(..) {
         match out.last_mut() {
             Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
             _ => out.push(r),

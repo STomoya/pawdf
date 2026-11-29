@@ -434,17 +434,33 @@ fn non_finite_region_is_rejected() {
         x1: 1.,
         y1: 1.,
     };
-    let got = tagged(
-        &abcd(),
-        &tree(vec![]),
-        0,
-        MEDIA,
-        Rotation::R0,
-        &DISPLAY,
-        Some(r),
-        &Params::default(),
+    // No marked content: the arguments are still checked before the early return.
+    let call = |region, params| {
+        tagged(
+            &content(vec![]),
+            &tree(vec![]),
+            0,
+            MEDIA,
+            Rotation::R0,
+            &DISPLAY,
+            region,
+            &params,
+        )
+    };
+    assert_eq!(
+        call(Some(r), Params::default()),
+        Err(Error::InvalidParam { name: "region" })
     );
-    assert_eq!(got, Err(Error::InvalidParam { name: "region" }));
+    let params = Params {
+        line_margin: f64::NAN,
+        ..Default::default()
+    };
+    assert_eq!(
+        call(None, params),
+        Err(Error::InvalidParam {
+            name: "line_margin"
+        })
+    );
 }
 
 #[test]
@@ -525,4 +541,75 @@ fn table_with_only_hidden_glyphs_is_skipped() {
         ..marked(None, 0, 1)
     });
     assert!(run(&c, vec![el("Table", vec![el("TR", vec![td(0)])])], None).is_empty());
+}
+
+#[test]
+fn multi_page_table_gives_each_page_its_rows() {
+    let cell = |page, mcid| el("TD", vec![mc_on(page, mcid)]);
+    let table = el(
+        "Table",
+        vec![
+            el("THead", vec![el("TR", vec![cell(0, 0), cell(0, 1)])]),
+            el(
+                "TBody",
+                vec![
+                    // Off page 1: its span and width still place page 1's cells.
+                    el("TR", vec![span(cell(0, 2), 2, 1), cell(0, 3), cell(0, 3)]),
+                    el("TR", vec![cell(1, 0)]),
+                ],
+            ),
+            el("TR", vec![cell(1, 1), cell(1, 2)]),
+        ],
+    );
+    let elsewhere = el("Table", vec![el("TR", vec![cell(2, 0)])]);
+    let tree = tree(vec![table, elsewhere]);
+    let page = |n| {
+        tagged(
+            &abcd(),
+            &tree,
+            n,
+            MEDIA,
+            Rotation::R0,
+            &DISPLAY,
+            None,
+            &Params::default(),
+        )
+        .unwrap()
+        .tables
+    };
+    let at = |t: &Table| -> Vec<_> { grid(t).into_iter().map(|c| (c.0, c.1, c.5)).collect() };
+    let first = page(0);
+    let second = page(1);
+    assert_eq!((first.len(), second.len()), (1, 1));
+    assert_eq!((first[0].rows, first[0].cols), (4, 3));
+    assert_eq!((second[0].rows, second[0].cols), (4, 3));
+    assert_eq!(
+        at(&first[0]),
+        [
+            (0, 0, s("a")),
+            (0, 1, s("b")),
+            (1, 0, s("c")),
+            (1, 1, s("d")),
+            (1, 2, s("d")),
+        ]
+    );
+    assert_eq!(
+        at(&second[0]),
+        [(2, 1, s("a")), (3, 0, s("b")), (3, 1, s("c"))]
+    );
+}
+
+#[test]
+fn table_with_content_only_nested_in_a_later_cell_is_kept() {
+    let cell = el("TD", vec![el("P", vec![mc_on(0, 0)])]);
+    let row = el("TR", vec![el("TD", vec![]), cell]);
+    let got = run(&abcd(), vec![el("Table", vec![row])], None);
+    assert_eq!(got.len(), 1);
+}
+
+#[test]
+fn table_with_content_only_in_its_foot_is_kept() {
+    let foot = el("TFoot", vec![el("TR", vec![td(0)])]);
+    let got = run(&abcd(), vec![el("Table", vec![foot])], None);
+    assert_eq!(grid(&got[0]), [(0, 0, 1, 1, false, s("a"))]);
 }
