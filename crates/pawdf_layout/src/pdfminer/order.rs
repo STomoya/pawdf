@@ -290,6 +290,29 @@ mod tests {
     }
 
     #[test]
+    fn a_pair_with_another_block_between_is_merged_later() {
+        let at = |x0, y0, x1, y1| RawBlock {
+            bbox: Rect { x0, y0, x1, y1 },
+            ..block(0., 0.)
+        };
+        // 0 and 1 are the closest pair, but 2 overlaps their union. Merging them first
+        // would give [0, 2, 1].
+        let blocks = [
+            at(0., 40., 60., 70.),
+            at(0., 30., 10., 50.),
+            at(60., 50., 70., 70.),
+        ];
+        let bound = Rect {
+            x0: 0.,
+            y0: 0.,
+            x1: 300.,
+            y1: 300.,
+        };
+        let order = group_textboxes(&blocks, bound, 0.5, &mut Work::new(1 << 20)).unwrap();
+        assert_eq!(order, [0, 1, 2]);
+    }
+
+    #[test]
     fn budget_exhausted_while_ordering() {
         let mut blocks = vec![block(0., 0.), block(100., 100.), block(0., 100.)];
         let mut diags = Vec::new();

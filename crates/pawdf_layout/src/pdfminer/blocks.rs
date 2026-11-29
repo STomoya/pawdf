@@ -218,6 +218,14 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_of_lines_is_one_block() {
+        // The third line is near the second only, so it has to take over the box of the
+        // first two.
+        let chars = [g("a", 0., 30.), g("b", 0., 18.), g("c", 0., 6.)];
+        assert_eq!(run(&chars, BOUND).len(), 1);
+    }
+
+    #[test]
     fn off_page_lines_stay_apart() {
         let b = run(&[g("a", -50., 20.), g("b", -50., 8.)], BOUND);
         assert_eq!(b.len(), 2);

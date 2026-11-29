@@ -65,7 +65,7 @@ fn each((xr, yr): Cells) -> impl Iterator<Item = (i64, i64)> {
 }
 
 /// Objects on a 50-unit grid, found by area. Objects are ids chosen by the caller, counted
-/// up from zero: storage is indexed by them.
+/// up from zero, since storage is indexed by them, and each added once.
 #[derive(Debug)]
 pub(crate) struct Plane {
     bound: Rect,
