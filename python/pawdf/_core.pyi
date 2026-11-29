@@ -354,7 +354,13 @@ class MarkedContent:
 
 @final
 class PageContent:
-    """Everything extracted from one page, in content-stream order."""
+    """Everything extracted from one page, in content-stream order.
+
+    The ``layout`` functions accept it in place of its ``Page``, so one read serves several calls.
+    They use what was read: editing these lists does not change their results. It does not keep
+    the ``Document`` alive. A ``Glyph``, ``Path`` or ``MarkedContent`` taken from it keeps everything
+    read from the page except its images and fonts in memory.
+    """
 
     @property
     def glyphs(self) -> list[Glyph]:
@@ -713,10 +719,12 @@ class Layout:
         """Text blocks in reading order."""
     @property
     def diagnostics(self) -> list[Diagnostic]:
-        """Recoveries made while reading the page, then those made by layout analysis."""
+        """Recoveries made while reading the page, then those made by layout analysis. Image problems
+        are not among them when a ``Page`` was passed, as its images are not read.
+        """
 
 def layout_pdfminer(
-    page: Page,
+    page: Page | PageContent,
     *,
     line_overlap: float = 0.5,
     char_margin: float = 2.0,
@@ -740,11 +748,15 @@ def layout_pdfminer(
     pages. Hidden optional content is left out; invisible text is kept. ``/ActualText`` is not
     applied; use the glyph indices with ``PageContent.marked_contents`` for that.
 
-    Reading the page again with ``Page.content()`` gives the glyphs the indices refer to.
-    Releases the GIL while reading and analyzing.
+    The indices refer to ``PageContent.glyphs`` as read: those of the content passed in, or, for a
+    ``Page``, of ``Page.content()``.
+
+    Passing a ``Page`` reads it without images, so image problems are not reported. Passing the
+    ``PageContent`` already read from it reuses that read. Releases the GIL while reading and
+    analyzing.
 
     Args:
-        page: The page to analyze.
+        page: A page, or the content already read from one.
         line_overlap: Two glyphs whose overlap exceeds this fraction of the smaller height can
             share a line.
         char_margin: Two glyphs closer than this multiple of the wider glyph's width can share
@@ -763,7 +775,7 @@ def layout_pdfminer(
     """
 
 def layout_text_in_regions(
-    page: Page,
+    page: Page | PageContent,
     regions: Sequence[Rect],
     *,
     line_overlap: float = 0.5,
@@ -790,7 +802,7 @@ def layout_text_in_regions(
     reading and analyzing.
 
     Args:
-        page: The page to read.
+        page: As for ``layout_pdfminer``.
         regions: Boxes in display space.
         line_overlap: As for ``layout_pdfminer``.
         char_margin: As for ``layout_pdfminer``.
@@ -867,7 +879,7 @@ class Cell:
         """Its text, grouped with pdfminer.six's algorithm, with boxes in pdfminer's page space."""
 
 def layout_tables_tagged(
-    page: Page,
+    page: Page | PageContent,
     tree: StructTree,
     region: Rect | None = None,
     *,
@@ -895,7 +907,7 @@ def layout_tables_tagged(
     reading and analyzing.
 
     Args:
-        page: The page to read.
+        page: As for ``layout_pdfminer``.
         tree: The document's structure tree, from ``Document.structure_tree``.
         region: The extent of a table, in display space.
         line_overlap: As for ``layout_pdfminer``.
@@ -914,7 +926,7 @@ def layout_tables_tagged(
     """
 
 def layout_tables_ruled(
-    page: Page,
+    page: Page | PageContent,
     region: Rect | None = None,
     *,
     snap_tolerance: float = 3.0,
@@ -950,7 +962,7 @@ def layout_tables_ruled(
     analyzing.
 
     Args:
-        page: The page to read.
+        page: As for ``layout_pdfminer``.
         region: The extent of a table, in display space.
         snap_tolerance: Parallel edges this close, in points, are moved to their mean position.
         join_tolerance: Collinear edges with a gap up to this, in points, are joined.
@@ -973,7 +985,7 @@ def layout_tables_ruled(
     """
 
 def layout_tables_borderless(
-    page: Page,
+    page: Page | PageContent,
     region: Rect | None = None,
     *,
     min_words_vertical: int = 3,
@@ -1012,7 +1024,7 @@ def layout_tables_borderless(
     GIL while reading and analyzing.
 
     Args:
-        page: The page to read.
+        page: As for ``layout_pdfminer``.
         region: The extent of a table, in display space.
         min_words_vertical: Words that must share a left, right or centre to make a column
             boundary.

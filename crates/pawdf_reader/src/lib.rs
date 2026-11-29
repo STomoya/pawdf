@@ -25,9 +25,9 @@ pub use document::{Document, Page};
 pub use error::{Error, ErrorKind};
 pub use geom::{Matrix, Point, Rect, Rotation};
 pub use model::{
-    Annotation, Annotations, CcittParams, Color, ColorSpace, ColorSpaceFamily, Destination,
-    FieldKind, FillRule, FontInfo, FontKind, FormField, FormFields, Glyph, Image, ImageData,
-    MarkedContent, MarkedContentRef, ObjectRef, Outline, OutlineItem, PageContent, Path,
+    Annotation, Annotations, CcittParams, Color, ColorSpace, ColorSpaceFamily, ContentOptions,
+    Destination, FieldKind, FillRule, FontInfo, FontKind, FormField, FormFields, Glyph, Image,
+    ImageData, MarkedContent, MarkedContentRef, ObjectRef, Outline, OutlineItem, PageContent, Path,
     RenderMode, Segment, SoftMask, StructElement, StructKid, StructTree, Widget, WritingMode,
 };
 pub use pawdf_core::{
