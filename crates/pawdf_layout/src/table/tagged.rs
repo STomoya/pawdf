@@ -202,8 +202,8 @@ type Sequences = HashMap<(Option<u32>, u32), Vec<Range<usize>>>;
 fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Part> {
     let rows: Vec<&StructElement> = rows(table).collect();
     // Cells spanning down from rows above: the row they end before, and their columns.
-    // ponytail: each placement scans the open spans, O(cells × spans) at worst; use an
-    // interval tree if huge tagged tables get slow.
+    // ponytail: each column jump scans the open spans, O(cells × spans²) at worst; sweep them
+    // in column order if huge tagged tables get slow.
     let mut spanning: Vec<(usize, Range<usize>)> = Vec::new();
     let mut cols = 0;
     let mut cells = Vec::new();
@@ -224,7 +224,6 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
             if row_span > 1 {
                 opened.push((r + row_span, col..end));
             }
-            ranges.clear();
             any_sequence(cell, page, sequences, &mut |s| {
                 ranges.extend_from_slice(s);
                 false

@@ -434,17 +434,33 @@ fn non_finite_region_is_rejected() {
         x1: 1.,
         y1: 1.,
     };
-    let got = tagged(
-        &abcd(),
-        &tree(vec![]),
-        0,
-        MEDIA,
-        Rotation::R0,
-        &DISPLAY,
-        Some(r),
-        &Params::default(),
+    // No marked content: the arguments are still checked before the early return.
+    let call = |region, params| {
+        tagged(
+            &content(vec![]),
+            &tree(vec![]),
+            0,
+            MEDIA,
+            Rotation::R0,
+            &DISPLAY,
+            region,
+            &params,
+        )
+    };
+    assert_eq!(
+        call(Some(r), Params::default()),
+        Err(Error::InvalidParam { name: "region" })
     );
-    assert_eq!(got, Err(Error::InvalidParam { name: "region" }));
+    let params = Params {
+        line_margin: f64::NAN,
+        ..Default::default()
+    };
+    assert_eq!(
+        call(None, params),
+        Err(Error::InvalidParam {
+            name: "line_margin"
+        })
+    );
 }
 
 #[test]
@@ -581,4 +597,19 @@ fn multi_page_table_gives_each_page_its_rows() {
         at(&second[0]),
         [(2, 1, s("a")), (3, 0, s("b")), (3, 1, s("c"))]
     );
+}
+
+#[test]
+fn table_with_content_only_nested_in_a_later_cell_is_kept() {
+    let cell = el("TD", vec![el("P", vec![mc_on(0, 0)])]);
+    let row = el("TR", vec![el("TD", vec![]), cell]);
+    let got = run(&abcd(), vec![el("Table", vec![row])], None);
+    assert_eq!(got.len(), 1);
+}
+
+#[test]
+fn table_with_content_only_in_its_foot_is_kept() {
+    let foot = el("TFoot", vec![el("TR", vec![td(0)])]);
+    let got = run(&abcd(), vec![el("Table", vec![foot])], None);
+    assert_eq!(grid(&got[0]), [(0, 0, 1, 1, false, s("a"))]);
 }
