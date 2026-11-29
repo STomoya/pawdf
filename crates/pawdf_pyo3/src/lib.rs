@@ -101,10 +101,13 @@ fn image_kind(d: &r::ImageData) -> &'static str {
     }
 }
 
-fn image_bytes(d: &r::ImageData) -> &[u8] {
+fn take_image_bytes(d: &mut r::ImageData) -> Vec<u8> {
     match d {
-        r::ImageData::Samples(b) | r::ImageData::Jpeg(b) | r::ImageData::Jpx(b) => b,
-        r::ImageData::Jbig2 { data, .. } | r::ImageData::Ccitt { data, .. } => data,
+        r::ImageData::Samples(b)
+        | r::ImageData::Jpeg(b)
+        | r::ImageData::Jpx(b)
+        | r::ImageData::Jbig2 { data: b, .. }
+        | r::ImageData::Ccitt { data: b, .. } => std::mem::take(b),
     }
 }
 
@@ -262,14 +265,31 @@ impl<T> Deref for Shared<T> {
     }
 }
 
-fn shared_list<'a, T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
+/// Builds outside the cell's lock: allocating can run the garbage collector, and a hook reading
+/// the same attribute would deadlock on that lock. The first list stored wins.
+fn cached_list(
     py: Python<'_>,
-    cell: &'a PyOnceLock<Py<PyList>>,
+    cell: &PyOnceLock<Py<PyList>>,
+    build: impl FnOnce() -> PyResult<Py<PyList>>,
+) -> PyResult<Py<PyList>> {
+    if let Some(list) = cell.get(py) {
+        return Ok(list.clone_ref(py));
+    }
+    let built = build()?;
+    Ok(match cell.set(py, built.clone_ref(py)) {
+        Ok(()) => built,
+        Err(_) => cell.get(py).map_or(built, |list| list.clone_ref(py)),
+    })
+}
+
+fn shared_list<T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
+    py: Python<'_>,
+    cell: &PyOnceLock<Py<PyList>>,
     content: &Arc<r::PageContent>,
     items: fn(&r::PageContent) -> &[T],
     wrap: fn(Shared<T>) -> W,
-) -> PyResult<&'a Py<PyList>> {
-    cell.get_or_try_init(py, || {
+) -> PyResult<Py<PyList>> {
+    cached_list(py, cell, || {
         let objs = (0..items(content).len())
             .map(|index| {
                 let content = Arc::clone(content);
@@ -532,22 +552,34 @@ fn decode_tuple<'py>(
         .transpose()
 }
 
-/// Copies the image data to Python once.
-fn cached_bytes<'py>(
-    py: Python<'py>,
-    cell: &PyOnceLock<Py<PyBytes>>,
-    data: &r::ImageData,
-) -> Bound<'py, PyBytes> {
-    cell.get_or_init(py, || PyBytes::new(py, image_bytes(data)).unbind())
-        .bind(py)
-        .clone()
+/// Moves the image bytes to Python once.
+fn moved_bytes(py: Python<'_>, cell: &Lazy<Vec<u8>, Py<PyBytes>>) -> PyResult<Py<PyBytes>> {
+    let built = cell.get(py, |bytes| {
+        // `new_with` returns `MemoryError` where `new` panics.
+        let copy = PyBytes::new_with(py, bytes.len(), |out| {
+            out.copy_from_slice(&bytes);
+            Ok(())
+        })?;
+        Ok(copy.unbind())
+    })?;
+    Ok(built.clone_ref(py))
 }
 
 /// A soft mask (`/SMask`) image.
 #[pyclass(frozen, module = "pawdf._core")]
 struct SoftMask {
+    /// Its bytes are moved into `data`; the variant stays for `kind`.
     mask: r::SoftMask,
-    data: PyOnceLock<Py<PyBytes>>,
+    data: Lazy<Vec<u8>, Py<PyBytes>>,
+}
+
+impl SoftMask {
+    fn new(mut mask: r::SoftMask) -> Self {
+        SoftMask {
+            data: Lazy::new(take_image_bytes(&mut mask.data)),
+            mask,
+        }
+    }
 }
 
 #[pymethods]
@@ -578,8 +610,8 @@ impl SoftMask {
     }
 
     #[getter]
-    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        cached_bytes(py, &self.data, &self.mask.data)
+    fn data(&self, py: Python<'_>) -> PyResult<Py<PyBytes>> {
+        moved_bytes(py, &self.data)
     }
 
     fn __repr__(&self) -> String {
@@ -595,9 +627,9 @@ impl SoftMask {
 /// A placed image.
 #[pyclass(frozen, module = "pawdf._core")]
 struct Image {
-    /// Its `smask` is moved into `smask` below.
+    /// Its `smask` and data bytes are moved into the fields below.
     image: r::Image,
-    data: PyOnceLock<Py<PyBytes>>,
+    data: Lazy<Vec<u8>, Py<PyBytes>>,
     smask: Lazy<Option<r::SoftMask>, Option<Py<SoftMask>>>,
 }
 
@@ -605,8 +637,8 @@ impl Image {
     fn new(mut image: r::Image) -> Self {
         Image {
             smask: Lazy::new(image.smask.take()),
+            data: Lazy::new(take_image_bytes(&mut image.data)),
             image,
-            data: PyOnceLock::new(),
         }
     }
 }
@@ -681,8 +713,8 @@ impl Image {
     }
 
     #[getter]
-    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        cached_bytes(py, &self.data, &self.image.data)
+    fn data(&self, py: Python<'_>) -> PyResult<Py<PyBytes>> {
+        moved_bytes(py, &self.data)
     }
 
     #[getter]
@@ -714,11 +746,8 @@ impl Image {
     #[getter]
     fn smask(&self, py: Python<'_>) -> PyResult<Option<Py<SoftMask>>> {
         let built = self.smask.get(py, |mask| {
-            mask.map(|mask| {
-                let data = PyOnceLock::new();
-                Py::new(py, SoftMask { mask, data })
-            })
-            .transpose()
+            mask.map(|mask| Py::new(py, SoftMask::new(mask)))
+                .transpose()
         })?;
         Ok(built.as_ref().map(|m| m.clone_ref(py)))
     }
@@ -840,14 +869,12 @@ fn list<T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
 impl PageContent {
     #[getter]
     fn glyphs(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        let list = shared_list(py, &self.glyphs, &self.data, |c| &c.glyphs, Glyph)?;
-        Ok(list.clone_ref(py))
+        shared_list(py, &self.glyphs, &self.data, |c| &c.glyphs, Glyph)
     }
 
     #[getter]
     fn paths(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        let list = shared_list(py, &self.paths, &self.data, |c| &c.paths, Path)?;
-        Ok(list.clone_ref(py))
+        shared_list(py, &self.paths, &self.data, |c| &c.paths, Path)
     }
 
     #[getter]
@@ -862,14 +889,13 @@ impl PageContent {
 
     #[getter]
     fn marked_contents(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        let list = shared_list(
+        shared_list(
             py,
             &self.marked_contents,
             &self.data,
             |c| &c.marked_contents,
             MarkedContent,
-        )?;
-        Ok(list.clone_ref(py))
+        )
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {
@@ -1058,7 +1084,7 @@ impl StructElement {
 
     #[getter]
     fn children(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        let list = self.children.get_or_try_init(py, || {
+        cached_list(py, &self.children, || {
             let kids = self
                 .element
                 .children
@@ -1071,9 +1097,8 @@ impl StructElement {
                     r::StructKid::Object(o) => Ok(Py::new(py, ObjectRef(o.clone()))?.into_any()),
                 })
                 .collect::<PyResult<Vec<_>>>()?;
-            PyResult::Ok(PyList::new(py, kids)?.unbind())
-        })?;
-        Ok(list.clone_ref(py))
+            Ok(PyList::new(py, kids)?.unbind())
+        })
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
@@ -1164,16 +1189,15 @@ struct StructTree {
 impl StructTree {
     #[getter]
     fn roots(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        let list = self.roots.get_or_try_init(py, || {
+        cached_list(py, &self.roots, || {
             let roots = self
                 .tree
                 .roots
                 .iter()
                 .map(|e| Py::new(py, StructElement::new(e)))
                 .collect::<PyResult<Vec<_>>>()?;
-            PyResult::Ok(PyList::new(py, roots)?.unbind())
-        })?;
-        Ok(list.clone_ref(py))
+            Ok(PyList::new(py, roots)?.unbind())
+        })
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pawdf
 from tests.test_document import FONT_RES, _pdf
 
@@ -76,9 +79,52 @@ def test_structure_tree() -> None:
     assert t.roots is t.roots
     (div,) = t.roots
     before = repr(div)
+    del t
     assert div.children is div.children
     assert repr(div) == before
-    del t
     [p] = div.children
     assert isinstance(p, pawdf.StructElement)
     assert p.role == 'P'
+
+
+_REENTER = """
+import gc, sys
+import pawdf
+
+doc = pawdf.Document(sys.stdin.buffer.read())
+cases = {
+    'glyphs': lambda: doc[0].content(),
+    'roots': doc.structure_tree,
+    'children': lambda: doc.structure_tree().roots[0],
+}
+name = sys.argv[1]
+busy = False
+
+def hook(phase, info):
+    global busy
+    if not busy:
+        busy = True
+        seen.append(getattr(obj, name))
+        busy = False
+
+# Which allocation starts a collection depends on the count so far, so try several offsets:
+# one of them collects while the list is being built.
+for offset in range(4):
+    obj, seen = cases[name](), []
+    gc.collect()
+    gc.set_threshold(1)
+    pad = [[] for _ in range(offset)]
+    gc.callbacks.append(hook)
+    got = getattr(obj, name)
+    gc.callbacks.remove(hook)
+    gc.set_threshold(700)
+    assert all(s is got for s in seen)
+"""
+
+
+def test_reading_from_a_gc_hook() -> None:
+    """A collector hook reading the attribute being built neither hangs nor gets another list."""
+    tree = (b'<< /K 7 0 R >>', b'<< /S /Div /P 6 0 R /K 8 0 R >>', b'<< /S /P /P 7 0 R >>')
+    pdf = _pdf(b'BT /F1 10 Tf (a) Tj ET', FONT_RES, extra=tree, catalog_extra=b'/StructTreeRoot 6 0 R')
+    for name in ('glyphs', 'roots', 'children'):
+        subprocess.run([sys.executable, '-c', _REENTER, name], input=pdf, check=True, timeout=30)
