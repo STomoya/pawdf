@@ -358,8 +358,8 @@ class PageContent:
 
     The ``layout`` functions accept it in place of its ``Page``, so one read serves several calls.
     They use what was read: editing these lists does not change their results. It does not keep
-    the ``Document`` alive. A ``Glyph`` or ``Path`` taken from it keeps everything read from the
-    page except its images in memory.
+    the ``Document`` alive. A ``Glyph``, ``Path`` or ``MarkedContent`` taken from it keeps everything
+    read from the page except its images and fonts in memory.
     """
 
     @property

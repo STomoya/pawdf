@@ -243,7 +243,7 @@ impl FontInfo {
     }
 }
 
-/// One glyph or path, read in place from the content it shares with its `PageContent`, so
+/// One glyph, path or marked-content sequence, read in place from the content it shares with its `PageContent`, so
 /// handing it to Python copies nothing.
 struct Shared<T> {
     content: Arc<r::PageContent>,
@@ -653,7 +653,7 @@ impl Image {
 /// Everything extracted from one page, in content-stream order.
 #[pyclass(frozen, module = "pawdf._core")]
 struct PageContent {
-    /// For the layout functions: the page's geometry and its content without `images`. Not the
+    /// For the layout functions: the page's geometry and its content without `images` and `fonts`, which they do not read. Not the
     /// `r::Page`, which would keep the whole document alive.
     geometry: Geometry,
     data: Arc<r::PageContent>,
@@ -673,7 +673,7 @@ struct PageContent {
 
 /// One marked-content sequence and the content it covers.
 #[pyclass(frozen, module = "pawdf._core")]
-struct MarkedContent(r::MarkedContent);
+struct MarkedContent(Shared<r::MarkedContent>);
 
 fn range<'py>(py: Python<'py>, r: &std::ops::Range<usize>) -> PyResult<Bound<'py, PyRange>> {
     let n = |v: usize| isize::try_from(v).unwrap_or(isize::MAX);
@@ -1802,9 +1802,13 @@ impl Page {
 
     /// Extracts glyphs, painted paths, and images. Releases the GIL while parsing.
     fn content(&self, py: Python<'_>) -> PyResult<PageContent> {
-        let (images, data) = py.detach(|| {
+        let (images, fonts, data) = py.detach(|| {
             let mut c = self.0.content();
-            (std::mem::take(&mut c.images), c)
+            (
+                std::mem::take(&mut c.images),
+                std::mem::take(&mut c.fonts),
+                c,
+            )
         });
         let data = Arc::new(data);
         Ok(PageContent {
@@ -1812,8 +1816,8 @@ impl Page {
             glyphs: shared_list(py, &data, |c| &c.glyphs, Glyph)?,
             paths: shared_list(py, &data, |c| &c.paths, Path)?,
             images: list(py, images, Image)?,
-            fonts: list(py, data.fonts.clone(), FontInfo)?,
-            marked_contents: list(py, data.marked_contents.clone(), MarkedContent)?,
+            fonts: list(py, fonts, FontInfo)?,
+            marked_contents: shared_list(py, &data, |c| &c.marked_contents, MarkedContent)?,
             diagnostics: diagnostics(py, data.diagnostics.clone())?,
             data,
         })
