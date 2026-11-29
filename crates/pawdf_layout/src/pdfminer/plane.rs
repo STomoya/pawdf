@@ -1,6 +1,6 @@
 //! pdfminer's `Plane` (`pdfminer/utils.py`), with a work budget.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use pawdf_reader::Rect;
 
@@ -64,13 +64,14 @@ fn each((xr, yr): Cells) -> impl Iterator<Item = (i64, i64)> {
     rows.flat_map(move |y| (xr.0..xr.1).map(move |x| (x, y)))
 }
 
-/// Objects on a 50-unit grid, found by area. Objects are ids chosen by the caller.
+/// Objects on a 50-unit grid, found by area. Objects are ids chosen by the caller, counted
+/// up from zero, since storage is indexed by them, and each added once.
 #[derive(Debug)]
 pub(crate) struct Plane {
     bound: Rect,
     seq: Vec<usize>,
-    live: HashSet<usize>,
-    rects: HashMap<usize, Rect>,
+    /// Each live object and the cells it is in.
+    objects: Vec<Option<(Rect, Cells)>>,
     grid: HashMap<(i64, i64), Vec<usize>>,
 }
 
@@ -79,8 +80,7 @@ impl Plane {
         Plane {
             bound,
             seq: Vec::new(),
-            live: HashSet::new(),
-            rects: HashMap::new(),
+            objects: Vec::new(),
             grid: HashMap::new(),
         }
     }
@@ -109,61 +109,92 @@ impl Plane {
     }
 
     pub(crate) fn add(&mut self, id: usize, r: Rect, work: &mut Work) -> Result<(), OverBudget> {
-        if let Some(cells) = self.range(&r) {
-            work.spend(count(cells).saturating_mul(CELL_COST))?;
-            for k in each(cells) {
-                self.grid.entry(k).or_default().push(id);
-            }
+        let cells = self.range(&r).unwrap_or_default();
+        work.spend(count(cells).saturating_mul(CELL_COST))?;
+        for k in each(cells) {
+            self.grid.entry(k).or_default().push(id);
         }
         self.seq.push(id);
-        self.live.insert(id);
-        self.rects.insert(id, r);
+        if self.objects.len() <= id {
+            self.objects.resize(id + 1, None);
+        }
+        self.objects[id] = Some((r, cells));
         Ok(())
     }
 
     pub(crate) fn remove(&mut self, id: usize, work: &mut Work) -> Result<(), OverBudget> {
-        if let Some(cells) = self.rects.get(&id).and_then(|r| self.range(r)) {
-            work.spend(count(cells))?;
-            for k in each(cells) {
-                if let Some(v) = self.grid.get_mut(&k) {
-                    work.spend(v.len() as u64)?;
-                    if let Some(pos) = v.iter().position(|&o| o == id) {
-                        v.remove(pos);
-                    }
+        let Some((_, cells)) = self.objects.get_mut(id).and_then(Option::take) else {
+            return Ok(());
+        };
+        work.spend(count(cells))?;
+        for k in each(cells) {
+            if let Some(v) = self.grid.get_mut(&k) {
+                work.spend(v.len() as u64)?;
+                if let Some(pos) = v.iter().position(|&o| o == id) {
+                    v.remove(pos);
                 }
             }
         }
-        self.live.remove(&id);
         Ok(())
     }
 
     /// Objects overlapping `r`, in the order cells first yield them.
     pub(crate) fn find(&self, r: Rect, work: &mut Work) -> Result<Vec<usize>, OverBudget> {
         let mut out = Vec::new();
+        self.scan(r, work, |o| {
+            out.push(o);
+            false
+        })?;
+        Ok(out)
+    }
+
+    /// Whether an object other than `a` and `b` overlaps `r`. Stops at the first, so it can
+    /// succeed on a budget too small for [`Plane::find`] over the same area.
+    pub(crate) fn has_other(
+        &self,
+        r: Rect,
+        a: usize,
+        b: usize,
+        work: &mut Work,
+    ) -> Result<bool, OverBudget> {
+        self.scan(r, work, |o| o != a && o != b)
+    }
+
+    /// Calls `stop` once for each object overlapping `r`, until it returns true.
+    fn scan(
+        &self,
+        r: Rect,
+        work: &mut Work,
+        mut stop: impl FnMut(usize) -> bool,
+    ) -> Result<bool, OverBudget> {
         let Some(cells) = self.range(&r) else {
-            return Ok(out);
+            return Ok(false);
         };
         work.spend(count(cells))?;
-        let mut done = HashSet::new();
-        for k in each(cells) {
-            let Some(v) = self.grid.get(&k) else {
+        let ((qx, _), (qy, _)) = cells;
+        for (x, y) in each(cells) {
+            let Some(v) = self.grid.get(&(x, y)) else {
                 continue;
             };
             work.spend(v.len() as u64)?;
             for &o in v {
-                if !done.insert(o) {
-                    continue;
-                }
-                let Some(b) = self.rects.get(&o) else {
+                let Some(&Some((b, ((ox, _), (oy, _))))) = self.objects.get(o) else {
                     continue;
                 };
+                // An object in several cells is taken in the first one the walk reaches:
+                // the lowest column and row it shares with the query.
+                if (x, y) != (ox.max(qx), oy.max(qy)) {
+                    continue;
+                }
                 if b.x1 <= r.x0 || r.x1 <= b.x0 || b.y1 <= r.y0 || r.y1 <= b.y0 {
                     continue;
                 }
-                out.push(o);
+                if stop(o) {
+                    return Ok(true);
+                }
             }
         }
-        Ok(out)
+        Ok(false)
     }
 
     /// How many objects were ever added, which is what [`Plane::iter`] walks.
@@ -173,7 +204,10 @@ impl Plane {
 
     /// Live objects in the order they were added.
     pub(crate) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.seq.iter().copied().filter(|o| self.live.contains(o))
+        self.seq
+            .iter()
+            .copied()
+            .filter(|&o| self.objects[o].is_some())
     }
 }
 
@@ -208,6 +242,33 @@ mod tests {
         p.add(2, r(0., 0., 10., 10.), &mut w).unwrap();
         assert_eq!(p.find(r(0., 0., 100., 10.), &mut w).unwrap(), [1, 2, 0]);
         assert_eq!(p.iter().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn find_yields_an_object_spanning_many_cells_once() {
+        let mut w = Work::new(10_000);
+        let mut p = Plane::new(BOUND);
+        // 0 starts before the query in both axes, 1 starts inside it, 2 only in y.
+        p.add(0, r(0., 0., 200., 200.), &mut w).unwrap();
+        p.add(1, r(160., 60., 210., 210.), &mut w).unwrap();
+        p.add(2, r(0., 160., 210., 170.), &mut w).unwrap();
+        assert_eq!(p.find(r(60., 60., 220., 220.), &mut w).unwrap(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn has_other_skips_the_two_ids_and_stops_at_the_first_overlap() {
+        let mut w = Work::new(10_000);
+        let mut p = Plane::new(BOUND);
+        p.add(0, r(0., 0., 10., 10.), &mut w).unwrap();
+        p.add(1, r(0., 0., 10., 10.), &mut w).unwrap();
+        let area = r(0., 0., 120., 10.);
+        assert!(!p.has_other(area, 0, 1, &mut w).unwrap());
+        p.add(2, r(0., 0., 10., 10.), &mut w).unwrap();
+        p.add(3, r(110., 0., 115., 10.), &mut w).unwrap();
+        assert!(!p.has_other(r(20., 0., 30., 10.), 0, 1, &mut w).unwrap());
+        // 3 cells, then the 3 entries of the first: the third cell is never charged.
+        assert!(p.has_other(area, 0, 1, &mut Work::new(6)).unwrap());
+        assert!(p.find(area, &mut Work::new(6)).is_err());
     }
 
     #[test]

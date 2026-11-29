@@ -124,11 +124,7 @@ pub(crate) fn group_textboxes(
         }
         if !skip_isany {
             let area = union(&elems[id1].bbox, &elems[id2].bbox);
-            if plane
-                .find(area, work)?
-                .iter()
-                .any(|&o| o != id1 && o != id2)
-            {
+            if plane.has_other(area, id1, id2, work)? {
                 heap.push(Reverse(HeapEntry {
                     skip_isany: true,
                     ..entry
@@ -291,6 +287,29 @@ mod tests {
                 (Orientation::Horizontal, 0., 0.),
             ]
         );
+    }
+
+    #[test]
+    fn a_pair_with_another_block_between_is_merged_later() {
+        let at = |x0, y0, x1, y1| RawBlock {
+            bbox: Rect { x0, y0, x1, y1 },
+            ..block(0., 0.)
+        };
+        // 0 and 2 are the closest pair, but 1 overlaps their union. Merging them first
+        // would give [0, 2, 1].
+        let blocks = [
+            at(0., 40., 60., 70.),
+            at(0., 30., 10., 50.),
+            at(60., 50., 70., 70.),
+        ];
+        let bound = Rect {
+            x0: 0.,
+            y0: 0.,
+            x1: 300.,
+            y1: 300.,
+        };
+        let order = group_textboxes(&blocks, bound, 0.5, &mut Work::new(1 << 20)).unwrap();
+        assert_eq!(order, [0, 1, 2]);
     }
 
     #[test]
