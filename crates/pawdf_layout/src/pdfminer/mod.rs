@@ -40,7 +40,7 @@ use pawdf_reader::{
 use blocks::RawBlock;
 use input::Char;
 use lines::RawLine;
-use plane::{OverBudget, Work};
+use plane::{OverBudget, Plane, Work};
 
 use crate::{Block, Error, Layout};
 
@@ -186,24 +186,70 @@ pub(crate) fn analyze_sets(
     sets: &[Vec<usize>],
     params: &Params,
 ) -> (Vec<Layout>, Vec<Diagnostic>) {
-    let (m, bound) = input::page_space(media_box, rotate);
-    let mut diagnostics = Vec::new();
-    let chars = input::select(content, &m, &mut diagnostics);
-    let mut at = vec![None; content.glyphs.len()];
-    for (i, c) in chars.iter().enumerate() {
-        at[c.glyph] = Some(i);
+    Selected::new(content, media_box, rotate).sets(sets, params)
+}
+
+/// A page's selected glyphs, so that table detection selects them only once.
+pub(crate) struct Selected<'a> {
+    chars: Vec<Char<'a>>,
+    bound: Rect,
+    glyphs: usize,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Selected<'a> {
+    pub(crate) fn new(content: &'a PageContent, media_box: Rect, rotate: Rotation) -> Self {
+        let (m, bound) = input::page_space(media_box, rotate);
+        let mut diagnostics = Vec::new();
+        let chars = input::select(content, &m, &mut diagnostics);
+        Selected {
+            chars,
+            bound,
+            glyphs: content.glyphs.len(),
+            diagnostics,
+        }
     }
-    let layouts = sets
+
+    /// The glyph indices of each word [`analyze`] would find, in no particular order, without
+    /// building blocks, reading order or text.
+    pub(crate) fn words(&self, params: &Params) -> Vec<Vec<usize>> {
+        words(&self.chars, params)
+    }
+
+    /// As [`analyze_sets`].
+    pub(crate) fn sets(
+        self,
+        sets: &[Vec<usize>],
+        params: &Params,
+    ) -> (Vec<Layout>, Vec<Diagnostic>) {
+        let mut at = vec![None; self.glyphs];
+        for (i, c) in self.chars.iter().enumerate() {
+            at[c.glyph] = Some(i);
+        }
+        let mut idx: Vec<usize> = Vec::new();
+        let mut inside = Vec::new();
+        let layouts = sets
+            .iter()
+            .map(|set| {
+                idx.clear();
+                idx.extend(set.iter().filter_map(|&g| *at.get(g)?));
+                idx.sort_unstable();
+                idx.dedup();
+                inside.clear();
+                inside.extend(idx.iter().map(|&i| self.chars[i].clone()));
+                group(&inside, self.bound, params, Vec::new())
+            })
+            .collect();
+        (layouts, self.diagnostics)
+    }
+}
+
+fn words(chars: &[Char], params: &Params) -> Vec<Vec<usize>> {
+    raw_lines(chars, params)
         .iter()
-        .map(|set| {
-            let mut idx: Vec<usize> = set.iter().filter_map(|&g| *at.get(g)?).collect();
-            idx.sort_unstable();
-            idx.dedup();
-            let inside: Vec<_> = idx.iter().map(|&i| chars[i].clone()).collect();
-            group(&inside, bound, params, Vec::new())
-        })
-        .collect();
-    (layouts, diagnostics)
+        .flat_map(|l| lines::word_runs(l, chars))
+        .map(|run| run.map(|c| c.glyph).collect())
+        .collect()
 }
 
 /// Halves before adding, so corners near `f64::MAX` don't overflow.
@@ -215,21 +261,24 @@ pub(crate) fn centre(display: &Matrix, b: &Rect) -> Point {
 }
 
 fn group(chars: &[Char], bound: Rect, params: &Params, mut diagnostics: Vec<Diagnostic>) -> Layout {
-    let lines: Vec<_> = lines::group_objects(chars, params)
-        .into_iter()
-        .filter(|l| !lines::is_empty_line(l, chars))
-        .collect();
+    let lines = raw_lines(chars, params);
     let mut work = Work::new(MAX_WORK);
-    let raw = match blocks::group_textlines(&lines, bound, params, &mut work) {
-        Ok(mut raw) => {
-            order::order_blocks(&mut raw, bound, params, &mut work, &mut diagnostics);
-            raw
-        }
-        Err(OverBudget) => {
-            diagnostics.push(limit());
-            let mut raw = one_block_per_line(&lines);
-            order::getkey_order(&mut raw);
-            raw
+    // A lone line that can't exhaust the budget is a block of its own: most table cells, so
+    // skip building the plane and the reading order for them.
+    let raw = if lines.is_empty() || (lines.len() == 1 && Plane::fits_one(bound, MAX_WORK)) {
+        one_block_per_line(&lines)
+    } else {
+        match blocks::group_textlines(&lines, bound, params, &mut work) {
+            Ok(mut raw) => {
+                order::order_blocks(&mut raw, bound, params, &mut work, &mut diagnostics);
+                raw
+            }
+            Err(OverBudget) => {
+                diagnostics.push(limit());
+                let mut raw = one_block_per_line(&lines);
+                order::getkey_order(&mut raw);
+                raw
+            }
         }
     };
     let blocks = raw.iter().map(|b| finish_block(b, &lines, chars)).collect();
@@ -237,6 +286,13 @@ fn group(chars: &[Char], bound: Rect, params: &Params, mut diagnostics: Vec<Diag
         blocks,
         diagnostics,
     }
+}
+
+fn raw_lines(chars: &[Char], params: &Params) -> Vec<RawLine> {
+    lines::group_objects(chars, params)
+        .into_iter()
+        .filter(|l| !lines::is_empty_line(l, chars))
+        .collect()
 }
 
 pub(crate) fn limit() -> Diagnostic {
@@ -273,5 +329,112 @@ fn finish_block(b: &RawBlock, lines: &[RawLine], chars: &[Char]) -> Block {
             .collect::<Vec<_>>()
             .join("\n"),
         lines,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ch(text: &'static str, glyph: usize, x: f64, y: f64, size: f64) -> Char<'static> {
+        Char {
+            bbox: Rect {
+                x0: x,
+                y0: y,
+                x1: x + size,
+                y1: y + size,
+            },
+            glyph,
+            text,
+        }
+    }
+
+    fn square(side: f64) -> Rect {
+        Rect {
+            x0: 0.,
+            y0: 0.,
+            x1: side,
+            y1: side,
+        }
+    }
+
+    #[test]
+    fn words_only_path_finds_the_words_of_analyze() {
+        // Two columns, an inserted space, a space glyph, a blank line, a flat glyph and a
+        // vertical run.
+        let mut chars = vec![
+            ch("a", 0, 0., 200., 10.),
+            ch("b", 1, 11., 200., 10.),
+            ch("c", 2, 25., 200., 10.),
+            ch(" ", 3, 36., 200., 10.),
+            ch("d", 4, 47., 200., 10.),
+            ch("e", 5, 200., 200., 10.),
+            ch(" ", 6, 0., 150., 10.),
+            ch("f", 7, 0., 100., 0.),
+            ch("g", 8, 100., 60., 10.),
+            ch("h", 9, 100., 49., 10.),
+        ];
+        chars.push(ch("i", 10, 0., 200., 10.));
+        for detect_vertical in [false, true] {
+            let params = Params {
+                detect_vertical,
+                ..Params::default()
+            };
+            let mut want: Vec<Vec<usize>> = group(&chars, square(300.), &params, Vec::new())
+                .blocks
+                .into_iter()
+                .flat_map(|b| b.lines)
+                .flat_map(|l| l.words)
+                .map(|w| w.glyphs)
+                .collect();
+            let mut got = words(&chars, &params);
+            want.sort();
+            got.sort();
+            assert_eq!(got, want, "detect_vertical={detect_vertical}");
+        }
+    }
+
+    #[test]
+    fn one_line_is_one_block() {
+        let chars = [ch("a", 0, 0., 0., 10.), ch("b", 1, 11., 0., 10.)];
+        let layout = group(&chars, square(300.), &Params::default(), Vec::new());
+        assert!(layout.diagnostics.is_empty());
+        let [block] = layout.blocks.as_slice() else {
+            panic!("{layout:?}");
+        };
+        assert_eq!(block.text, "ab");
+        assert_eq!(block.bbox, block.lines[0].bbox);
+    }
+
+    #[test]
+    fn one_huge_line_still_hits_the_work_limit() {
+        let chars = [ch("a", 0, 0., 0., 1e5)];
+        let layout = group(&chars, square(1e5), &Params::default(), Vec::new());
+        assert_eq!(layout.diagnostics, [limit()]);
+        assert_eq!(layout.blocks.len(), 1);
+    }
+
+    #[test]
+    fn two_close_lines_are_one_block() {
+        let chars = [ch("a", 0, 0., 12., 10.), ch("b", 1, 0., 0., 10.)];
+        let layout = group(&chars, square(300.), &Params::default(), Vec::new());
+        let texts: Vec<_> = layout.blocks.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, ["a\nb"]);
+    }
+
+    #[test]
+    fn a_zero_size_page_still_hits_the_work_limit() {
+        for (width, height) in [(0., 3e7), (3e7, 0.)] {
+            let bound = Rect {
+                x0: 0.,
+                y0: 0.,
+                x1: width,
+                y1: height,
+            };
+            // The glyph starts below and left of the page, so it crosses the side with no length.
+            let chars = [ch("a", 0, -100., -100., 2e7)];
+            let layout = group(&chars, bound, &Params::default(), Vec::new());
+            assert_eq!(layout.diagnostics, [limit()], "{width} x {height}");
+        }
     }
 }

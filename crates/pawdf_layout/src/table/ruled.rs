@@ -10,7 +10,7 @@ use pawdf_reader::{Matrix, PageContent, Rect, Rotation, Segment};
 
 use super::{Tables, centres, finish, grid, placed, slot, whole, words};
 use crate::Error;
-use crate::pdfminer::{self, Params};
+use crate::pdfminer::{self, Params, Selected};
 
 /// Horizontal × vertical edge pairs checked for crossings per page. Each crossing is kept in a
 /// map, so this also bounds memory. A 100 × 100 grid needs about 10^4.
@@ -131,8 +131,9 @@ pub fn ruled(
         });
     }
     let centres = centres(content, display);
+    let selected = Selected::new(content, media_box, rotate);
     let words = match region {
-        Some(_) => words(content, media_box, rotate, display, params)?,
+        Some(_) => words(content, &selected, display, params),
         None => Vec::new(),
     };
     let whole = whole(&words, region, centres.len());
@@ -153,7 +154,7 @@ pub fn ruled(
             }
         }
     }
-    Ok(finish(content, media_box, rotate, tables, &sets, params))
+    Ok(finish(selected, tables, &sets, params))
 }
 
 /// Horizontal and vertical edges of the visible paths, in display space.

@@ -14,10 +14,10 @@ pub use borderless::{BorderlessParams, borderless};
 pub use ruled::{RuledParams, ruled};
 pub use tagged::tagged;
 
-use pawdf_reader::{Diagnostic, Matrix, PageContent, Point, Rect, Rotation};
+use pawdf_reader::{Diagnostic, Matrix, PageContent, Point, Rect};
 
-use crate::pdfminer::{self, Params};
-use crate::{Error, Layout};
+use crate::Layout;
+use crate::pdfminer::{self, Params, Selected};
 
 /// The tables found on one page.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,26 +165,22 @@ fn centres(content: &PageContent, display: &Matrix) -> Vec<Option<Point>> {
 /// Each word's glyphs and the union of their boxes in display space.
 fn words(
     content: &PageContent,
-    media_box: Rect,
-    rotate: Rotation,
+    selected: &Selected,
     display: &Matrix,
     params: &Params,
-) -> Result<Vec<(Rect, Vec<usize>)>, Error> {
-    Ok(pdfminer::analyze(content, media_box, rotate, params)?
-        .blocks
+) -> Vec<(Rect, Vec<usize>)> {
+    selected
+        .words(params)
         .into_iter()
-        .flat_map(|b| b.lines)
-        .flat_map(|l| l.words)
-        .filter_map(|w| {
-            let b = w
-                .glyphs
+        .filter_map(|glyphs| {
+            let b = glyphs
                 .iter()
                 .filter_map(|&g| content.glyphs.get(g))
                 .map(|g| display.transform_rect(g.bbox))
                 .reduce(|a, b| union(&a, &b))?;
-            Some((b, w.glyphs))
+            Some((b, glyphs))
         })
-        .collect())
+        .collect()
 }
 
 /// Which of `n` glyphs belong to a word overlapping the region, so they are kept with it.
@@ -230,15 +226,8 @@ fn slot(bounds: &[f64], at: f64) -> usize {
 }
 
 /// Groups each cell's glyphs, `sets` holding one set per cell of every grid in order.
-fn finish(
-    content: &PageContent,
-    media_box: Rect,
-    rotate: Rotation,
-    grids: Vec<Grid>,
-    sets: &[Vec<usize>],
-    params: &Params,
-) -> Tables {
-    let (layouts, diagnostics) = pdfminer::analyze_sets(content, media_box, rotate, sets, params);
+fn finish(selected: Selected, grids: Vec<Grid>, sets: &[Vec<usize>], params: &Params) -> Tables {
+    let (layouts, diagnostics) = selected.sets(sets, params);
     let mut layouts = layouts.into_iter();
     let tables = grids
         .into_iter()

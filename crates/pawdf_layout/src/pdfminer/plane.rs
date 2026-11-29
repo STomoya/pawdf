@@ -85,6 +85,16 @@ impl Plane {
         }
     }
 
+    /// Whether one object can be added and then searched for without running out of `work`,
+    /// wherever it lies: its cells are among the bound's.
+    pub(crate) fn fits_one(bound: Rect, work: u64) -> bool {
+        // Not `range`, which finds nothing when the bound has no area, though an object across
+        // that bound still gets cells.
+        let b = &bound;
+        let cells = count((drange(b.x0, b.x1), drange(b.y0, b.y1)));
+        cells.saturating_mul(CELL_COST + 2) <= work
+    }
+
     /// `_getrange`: `None` for an area entirely outside the bound.
     fn range(&self, r: &Rect) -> Option<Cells> {
         let b = &self.bound;
