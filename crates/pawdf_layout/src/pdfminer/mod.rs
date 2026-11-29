@@ -413,4 +413,28 @@ mod tests {
         assert_eq!(layout.diagnostics, [limit()]);
         assert_eq!(layout.blocks.len(), 1);
     }
+
+    #[test]
+    fn two_close_lines_are_one_block() {
+        let chars = [ch("a", 0, 0., 12., 10.), ch("b", 1, 0., 0., 10.)];
+        let layout = group(&chars, square(300.), &Params::default(), Vec::new());
+        let texts: Vec<_> = layout.blocks.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, ["a\nb"]);
+    }
+
+    #[test]
+    fn a_zero_size_page_still_hits_the_work_limit() {
+        for (width, height) in [(0., 3e7), (3e7, 0.)] {
+            let bound = Rect {
+                x0: 0.,
+                y0: 0.,
+                x1: width,
+                y1: height,
+            };
+            // The glyph starts below and left of the page, so it crosses the side with no length.
+            let chars = [ch("a", 0, -100., -100., 2e7)];
+            let layout = group(&chars, bound, &Params::default(), Vec::new());
+            assert_eq!(layout.diagnostics, [limit()], "{width} x {height}");
+        }
+    }
 }

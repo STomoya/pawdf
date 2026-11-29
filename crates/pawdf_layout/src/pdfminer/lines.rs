@@ -194,7 +194,7 @@ pub(crate) fn is_py_space(s: &str) -> bool {
         })
 }
 
-fn texts<'a>(line: &'a RawLine, chars: &'a [Char]) -> impl Iterator<Item = &'a str> + Clone {
+fn texts<'a>(line: &'a RawLine, chars: &'a [Char]) -> impl Iterator<Item = &'a str> {
     line.items.iter().map(|i| match i {
         Item::Char(c) => chars[*c].text,
         Item::Space => " ",
@@ -208,10 +208,9 @@ pub(crate) fn line_text(line: &RawLine, chars: &[Char]) -> String {
 
 /// `LTTextLine.is_empty`: no area, or only whitespace.
 pub(crate) fn is_empty_line(line: &RawLine, chars: &[Char]) -> bool {
-    let mut parts = texts(line, chars);
     // `is_py_space(&line_text(..))` without building the string.
-    let blank =
-        parts.clone().any(|t| !t.is_empty()) && parts.all(|t| t.is_empty() || is_py_space(t));
+    let mut parts = texts(line, chars).filter(|t| !t.is_empty()).peekable();
+    let blank = parts.peek().is_some() && parts.all(is_py_space);
     width(&line.bbox) <= 0.0 || height(&line.bbox) <= 0.0 || blank
 }
 
@@ -485,5 +484,10 @@ mod tests {
         assert!(ls.iter().all(|l| is_empty_line(l, &chars)));
         let one = [g("a", 0., 0.)];
         assert!(!is_empty_line(&group_objects(&one, &d())[0], &one));
+        // A glyph with no text is not whitespace, but does not make a blank line non-empty.
+        for (second, empty) in [("", false), (" ", true)] {
+            let two = [g("", 0., 0.), g(second, 11., 0.)];
+            assert_eq!(is_empty_line(&group_objects(&two, &d())[0], &two), empty);
+        }
     }
 }
