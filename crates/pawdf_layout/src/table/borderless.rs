@@ -8,7 +8,7 @@ use pawdf_reader::{Matrix, PageContent, Rect, Rotation};
 
 use super::{Grid, GridCell, Tables, centres, finish, overlaps, placed, slot, union, whole, words};
 use crate::Error;
-use crate::pdfminer::{self, Params};
+use crate::pdfminer::{self, Params, Selected};
 
 /// Words line up when their tops, or their lefts, rights or centres, are chained this close, in
 /// points; pdfplumber's fixed tolerance.
@@ -77,7 +77,8 @@ pub fn borderless(
 ) -> Result<Tables, Error> {
     params.validate()?;
     let region = super::region(region)?;
-    let words: Vec<_> = words(content, media_box, rotate, display, params)?
+    let selected = Selected::new(content, media_box, rotate);
+    let words: Vec<_> = words(content, &selected, display, params)
         .into_iter()
         .filter(|(b, _)| super::finite(b) && region.is_none_or(|r| overlaps(b, &r)))
         .collect();
@@ -159,14 +160,7 @@ pub fn borderless(
         ys,
         cells,
     };
-    Ok(finish(
-        content,
-        media_box,
-        rotate,
-        vec![grid],
-        &sets,
-        params,
-    ))
+    Ok(finish(selected, vec![grid], &sets, params))
 }
 
 /// Indices into `v`, grouped where each value is within [`ALIGN_TOLERANCE`] of the one before

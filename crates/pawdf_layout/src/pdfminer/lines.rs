@@ -194,50 +194,60 @@ pub(crate) fn is_py_space(s: &str) -> bool {
         })
 }
 
+fn texts<'a>(line: &'a RawLine, chars: &'a [Char]) -> impl Iterator<Item = &'a str> + Clone {
+    line.items.iter().map(|i| match i {
+        Item::Char(c) => chars[*c].text,
+        Item::Space => " ",
+    })
+}
+
 /// `get_text()` before `analyze` appends the trailing newline.
 pub(crate) fn line_text(line: &RawLine, chars: &[Char]) -> String {
-    line.items
-        .iter()
-        .map(|i| match i {
-            Item::Char(c) => chars[*c].text,
-            Item::Space => " ",
-        })
-        .collect()
+    texts(line, chars).collect()
 }
 
 /// `LTTextLine.is_empty`: no area, or only whitespace.
 pub(crate) fn is_empty_line(line: &RawLine, chars: &[Char]) -> bool {
-    width(&line.bbox) <= 0.0 || height(&line.bbox) <= 0.0 || is_py_space(&line_text(line, chars))
+    let mut parts = texts(line, chars);
+    // `is_py_space(&line_text(..))` without building the string.
+    let blank =
+        parts.clone().any(|t| !t.is_empty()) && parts.all(|t| t.is_empty() || is_py_space(t));
+    width(&line.bbox) <= 0.0 || height(&line.bbox) <= 0.0 || blank
+}
+
+/// The glyphs of each word: runs between inserted spaces and whitespace glyphs.
+pub(crate) fn word_runs<'a>(
+    line: &'a RawLine,
+    chars: &'a [Char],
+) -> impl Iterator<Item = impl Iterator<Item = &'a Char<'a>>> {
+    let glyph = move |i: &Item| match i {
+        Item::Char(c) => Some(&chars[*c]).filter(|c| !is_py_space(c.text)),
+        Item::Space => None,
+    };
+    line.items
+        .split(move |i| glyph(i).is_none())
+        .filter(|run| !run.is_empty())
+        .map(move |run| run.iter().filter_map(glyph))
 }
 
 /// Splits a line into words at inserted spaces and whitespace glyphs.
 pub(crate) fn finish_line(line: &RawLine, chars: &[Char]) -> Line {
-    let mut words = Vec::new();
-    let mut word: Option<Word> = None;
-    for item in &line.items {
-        let c = match item {
-            Item::Char(c) if !is_py_space(chars[*c].text) => &chars[*c],
-            _ => {
-                words.extend(word.take());
-                continue;
+    let words = word_runs(line, chars)
+        .filter_map(|mut run| {
+            let first = run.next()?;
+            let mut word = Word {
+                bbox: first.bbox,
+                text: first.text.to_string(),
+                glyphs: vec![first.glyph],
+            };
+            for c in run {
+                word.bbox = expand(&word.bbox, &c.bbox);
+                word.text.push_str(c.text);
+                word.glyphs.push(c.glyph);
             }
-        };
-        match word.as_mut() {
-            Some(w) => {
-                w.bbox = expand(&w.bbox, &c.bbox);
-                w.text.push_str(c.text);
-                w.glyphs.push(c.glyph);
-            }
-            None => {
-                word = Some(Word {
-                    bbox: c.bbox,
-                    text: c.text.to_string(),
-                    glyphs: vec![c.glyph],
-                })
-            }
-        }
-    }
-    words.extend(word);
+            Some(word)
+        })
+        .collect();
     Line {
         bbox: line.bbox,
         orientation: line.orientation,
