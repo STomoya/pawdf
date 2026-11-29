@@ -124,11 +124,7 @@ pub(crate) fn group_textboxes(
         }
         if !skip_isany {
             let area = union(&elems[id1].bbox, &elems[id2].bbox);
-            if plane
-                .find(area, work)?
-                .iter()
-                .any(|&o| o != id1 && o != id2)
-            {
+            if plane.has_other(area, id1, id2, work)? {
                 heap.push(Reverse(HeapEntry {
                     skip_isany: true,
                     ..entry

@@ -1,7 +1,5 @@
 //! Blocks: `group_textlines` and `LTTextLine{Horizontal,Vertical}.find_neighbors`.
 
-use std::collections::{HashMap, HashSet};
-
 use pawdf_reader::Rect;
 
 use super::Params;
@@ -92,14 +90,16 @@ pub(crate) fn group_textlines(
     for (i, l) in lines.iter().enumerate() {
         plane.add(i, l.bbox, work)?;
     }
-    let mut boxes: HashMap<usize, usize> = HashMap::new();
+    // Per line: the box it is in, and the last box that listed it.
+    let mut boxes: Vec<Option<usize>> = vec![None; lines.len()];
+    let mut listed = vec![usize::MAX; lines.len()];
     let mut members_of: Vec<Vec<usize>> = Vec::new();
     let mut kinds: Vec<Orientation> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let mut members = vec![i];
         for n in find_neighbors(lines, i, &plane, p.line_margin, work)? {
             members.push(n);
-            if let Some(b) = boxes.remove(&n) {
+            if let Some(b) = boxes[n].take() {
                 // A popped box's members all join the new box, so nothing refers to it any
                 // more; a second pop of it in this loop would only add duplicates.
                 let old = std::mem::take(&mut members_of[b]);
@@ -108,21 +108,17 @@ pub(crate) fn group_textlines(
             }
         }
         let id = members_of.len();
-        let mut seen = HashSet::new();
-        members.retain(|m| seen.insert(*m));
+        members.retain(|&m| std::mem::replace(&mut listed[m], id) != id);
         for &m in &members {
-            boxes.insert(m, id);
+            boxes[m] = Some(id);
         }
         members_of.push(members);
         kinds.push(line.orientation);
     }
-    let mut done = HashSet::new();
+    let mut done = vec![false; members_of.len()];
     let mut out = Vec::new();
-    for i in 0..lines.len() {
-        let Some(&b) = boxes.get(&i) else {
-            continue;
-        };
-        if !done.insert(b) {
+    for b in boxes.into_iter().flatten() {
+        if std::mem::replace(&mut done[b], true) {
             continue;
         }
         let mut members = std::mem::take(&mut members_of[b]);
