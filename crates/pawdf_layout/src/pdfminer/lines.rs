@@ -219,14 +219,19 @@ pub(crate) fn word_runs<'a>(
     line: &'a RawLine,
     chars: &'a [Char],
 ) -> impl Iterator<Item = impl Iterator<Item = &'a Char<'a>>> {
-    let glyph = move |i: &Item| match i {
-        Item::Char(c) => Some(&chars[*c]).filter(|c| !is_py_space(c.text)),
-        Item::Space => None,
+    let separates = move |i: &Item| match i {
+        Item::Char(c) => is_py_space(chars[*c].text),
+        Item::Space => true,
     };
     line.items
-        .split(move |i| glyph(i).is_none())
+        .split(separates)
         .filter(|run| !run.is_empty())
-        .map(move |run| run.iter().filter_map(glyph))
+        .map(move |run| {
+            run.iter().filter_map(move |i| match i {
+                Item::Char(c) => Some(&chars[*c]),
+                Item::Space => None,
+            })
+        })
 }
 
 /// Splits a line into words at inserted spaces and whitespace glyphs.

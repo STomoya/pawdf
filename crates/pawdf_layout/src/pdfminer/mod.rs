@@ -265,7 +265,7 @@ fn group(chars: &[Char], bound: Rect, params: &Params, mut diagnostics: Vec<Diag
     let mut work = Work::new(MAX_WORK);
     // A lone line that can't exhaust the budget is a block of its own: most table cells, so
     // skip building the plane and the reading order for them.
-    let raw = if lines.len() <= 1 && Plane::new(bound).fits_one(MAX_WORK) {
+    let raw = if lines.is_empty() || (lines.len() == 1 && Plane::fits_one(bound, MAX_WORK)) {
         one_block_per_line(&lines)
     } else {
         match blocks::group_textlines(&lines, bound, params, &mut work) {
