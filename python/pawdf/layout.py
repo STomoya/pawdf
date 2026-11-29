@@ -4,6 +4,10 @@ Each algorithm is a function named after it. ``pdfminer`` ports pdfminer.six's l
 ``text_in_regions`` applies it to caller-supplied boxes, such as table cells from a detector.
 ``tables_tagged`` reads the tables of a tagged PDF from its structure tree; ``tables_ruled`` finds
 tables drawn with ruling lines; ``tables_borderless`` infers a table from how the words line up.
+
+Each takes a ``Page`` or the ``PageContent`` already read from one. A ``Page`` is read again on every
+call, skipping images, so its result carries no image diagnostics. Passing ``page.content()`` reuses
+one read across calls.
 """
 
 from __future__ import annotations

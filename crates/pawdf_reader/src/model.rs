@@ -7,6 +7,20 @@ use pawdf_core::{Diagnostic, Ref};
 
 use crate::geom::{Matrix, Point, Rect};
 
+/// What [`Page::content_with`](crate::Page::content_with) extracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentOptions {
+    /// Decode images. When `false`, [`PageContent::images`] stays empty and problems in
+    /// image streams go unreported.
+    pub images: bool,
+}
+
+impl Default for ContentOptions {
+    fn default() -> Self {
+        ContentOptions { images: true }
+    }
+}
+
 /// Everything extracted from one page, in content-stream order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PageContent {

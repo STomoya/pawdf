@@ -1,3 +1,6 @@
+use std::ops::Deref;
+use std::sync::Arc;
+
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyIndexError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
@@ -240,9 +243,47 @@ impl FontInfo {
     }
 }
 
+/// One glyph or path, read in place from the content it shares with its `PageContent`, so
+/// handing it to Python copies nothing.
+struct Shared<T> {
+    content: Arc<r::PageContent>,
+    items: fn(&r::PageContent) -> &[T],
+    index: usize,
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &(self.items)(&self.content)[self.index]
+    }
+}
+
+fn shared_list<T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
+    py: Python<'_>,
+    content: &Arc<r::PageContent>,
+    items: fn(&r::PageContent) -> &[T],
+    wrap: fn(Shared<T>) -> W,
+) -> PyResult<Py<PyList>> {
+    let objs = (0..items(content).len())
+        .map(|index| {
+            let content = Arc::clone(content);
+            Py::new(
+                py,
+                wrap(Shared {
+                    content,
+                    items,
+                    index,
+                }),
+            )
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(PyList::new(py, objs)?.unbind())
+}
+
 /// One shown character code.
 #[pyclass(frozen, module = "pawdf._core")]
-struct Glyph(r::Glyph);
+struct Glyph(Shared<r::Glyph>);
 
 #[pymethods]
 impl Glyph {
@@ -338,7 +379,7 @@ impl Glyph {
 
 /// A painted path.
 #[pyclass(frozen, module = "pawdf._core")]
-struct Path(r::Path);
+struct Path(Shared<r::Path>);
 
 #[pymethods]
 impl Path {
@@ -612,6 +653,9 @@ impl Image {
 /// Everything extracted from one page, in content-stream order.
 #[pyclass(frozen, module = "pawdf._core")]
 struct PageContent {
+    /// The page this was read from, and its content without `images`, for the layout functions.
+    page: r::Page,
+    data: Arc<r::PageContent>,
     #[pyo3(get)]
     glyphs: Py<PyList>,
     #[pyo3(get)]
@@ -1318,6 +1362,38 @@ fn layout_result(py: Python<'_>, read: &[Py<Diagnostic>], l: layout::Layout) -> 
     })
 }
 
+/// The first argument of the layout functions.
+#[derive(FromPyObject)]
+enum Source<'py> {
+    Page(Bound<'py, Page>),
+    Content(Bound<'py, PageContent>),
+}
+
+impl Source<'_> {
+    /// Runs `f` on the page and its content with the GIL released, returning the reading
+    /// diagnostics with its result. A `Page` is read here, without images.
+    fn read<T: Send>(
+        &self,
+        py: Python<'_>,
+        f: impl Send + FnOnce(&r::Page, &r::PageContent) -> T,
+    ) -> (Vec<r::Diagnostic>, T) {
+        match self {
+            Source::Page(page) => {
+                let p = &page.get().0;
+                py.detach(|| {
+                    let content = p.content_with(&r::ContentOptions { images: false });
+                    let out = f(p, &content);
+                    (content.diagnostics, out)
+                })
+            }
+            Source::Content(content) => {
+                let c = content.get();
+                py.detach(|| (c.data.diagnostics.clone(), f(&c.page, &c.data)))
+            }
+        }
+    }
+}
+
 /// Groups a page's glyphs into blocks, lines and words with pdfminer.six's algorithm.
 /// Releases the GIL while reading and analyzing.
 #[pyfunction]
@@ -1325,7 +1401,7 @@ fn layout_result(py: Python<'_>, read: &[Py<Diagnostic>], l: layout::Layout) -> 
 #[allow(clippy::too_many_arguments)]
 fn layout_pdfminer(
     py: Python<'_>,
-    page: &Bound<'_, Page>,
+    page: Source<'_>,
     line_overlap: f64,
     char_margin: f64,
     line_margin: f64,
@@ -1341,11 +1417,8 @@ fn layout_pdfminer(
         boxes_flow,
         detect_vertical,
     };
-    let p = &page.get().0;
-    let (read, result) = py.detach(|| {
-        let content = p.content();
-        let result = layout::pdfminer::analyze(&content, p.media_box(), p.rotate(), &params);
-        (content.diagnostics, result)
+    let (read, result) = page.read(py, |p, content| {
+        layout::pdfminer::analyze(content, p.media_box(), p.rotate(), &params)
     });
     let l = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
     layout_result(py, &shared_diagnostics(py, read)?, l)
@@ -1358,7 +1431,7 @@ fn layout_pdfminer(
 #[allow(clippy::too_many_arguments)]
 fn layout_text_in_regions(
     py: Python<'_>,
-    page: &Bound<'_, Page>,
+    page: Source<'_>,
     regions: Vec<Rect4>,
     line_overlap: f64,
     char_margin: f64,
@@ -1379,18 +1452,15 @@ fn layout_text_in_regions(
         .into_iter()
         .map(|(x0, y0, x1, y1)| r::Rect { x0, y0, x1, y1 })
         .collect();
-    let p = &page.get().0;
-    let (read, result) = py.detach(|| {
-        let content = p.content();
-        let result = layout::pdfminer::analyze_regions(
-            &content,
+    let (read, result) = page.read(py, |p, content| {
+        layout::pdfminer::analyze_regions(
+            content,
             p.media_box(),
             p.rotate(),
             &p.display_matrix(),
             &regions,
             &params,
-        );
-        (content.diagnostics, result)
+        )
     });
     let layouts = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
     let read = shared_diagnostics(py, read)?;
@@ -1531,7 +1601,7 @@ fn tables_result(
 #[allow(clippy::too_many_arguments)]
 fn layout_tables_tagged(
     py: Python<'_>,
-    page: &Bound<'_, Page>,
+    page: Source<'_>,
     tree: &Bound<'_, StructTree>,
     region: Option<Rect4>,
     line_overlap: f64,
@@ -1550,11 +1620,10 @@ fn layout_tables_tagged(
         detect_vertical,
     };
     let region = region.map(|(x0, y0, x1, y1)| r::Rect { x0, y0, x1, y1 });
-    let (p, tree) = (&page.get().0, &tree.get().tree);
-    let (mut read, result) = py.detach(|| {
-        let content = p.content();
-        let result = layout::table::tagged(
-            &content,
+    let tree = &tree.get().tree;
+    let (mut read, result) = page.read(py, |p, content| {
+        layout::table::tagged(
+            content,
             tree,
             p.index(),
             p.media_box(),
@@ -1562,8 +1631,7 @@ fn layout_tables_tagged(
             &p.display_matrix(),
             region,
             &params,
-        );
-        (content.diagnostics, result)
+        )
     });
     let t = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
     read.extend_from_slice(&tree.diagnostics);
@@ -1576,7 +1644,7 @@ fn layout_tables_tagged(
 #[allow(clippy::too_many_arguments)]
 fn layout_tables_ruled(
     py: Python<'_>,
-    page: &Bound<'_, Page>,
+    page: Source<'_>,
     region: Option<Rect4>,
     snap_tolerance: f64,
     join_tolerance: f64,
@@ -1604,19 +1672,16 @@ fn layout_tables_ruled(
         intersection_tolerance,
     };
     let region = region.map(|(x0, y0, x1, y1)| r::Rect { x0, y0, x1, y1 });
-    let p = &page.get().0;
-    let (read, result) = py.detach(|| {
-        let content = p.content();
-        let result = layout::table::ruled(
-            &content,
+    let (read, result) = page.read(py, |p, content| {
+        layout::table::ruled(
+            content,
             p.media_box(),
             p.rotate(),
             &p.display_matrix(),
             region,
             &ruling,
             &params,
-        );
-        (content.diagnostics, result)
+        )
     });
     let t = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
     tables_result(py, read, t)
@@ -1628,7 +1693,7 @@ fn layout_tables_ruled(
 #[allow(clippy::too_many_arguments)]
 fn layout_tables_borderless(
     py: Python<'_>,
-    page: &Bound<'_, Page>,
+    page: Source<'_>,
     region: Option<Rect4>,
     min_words_vertical: usize,
     min_words_horizontal: usize,
@@ -1652,19 +1717,16 @@ fn layout_tables_borderless(
         min_words_horizontal,
     };
     let region = region.map(|(x0, y0, x1, y1)| r::Rect { x0, y0, x1, y1 });
-    let p = &page.get().0;
-    let (read, result) = py.detach(|| {
-        let content = p.content();
-        let result = layout::table::borderless(
-            &content,
+    let (read, result) = page.read(py, |p, content| {
+        layout::table::borderless(
+            content,
             p.media_box(),
             p.rotate(),
             &p.display_matrix(),
             region,
             &align,
             &params,
-        );
-        (content.diagnostics, result)
+        )
     });
     let t = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
     tables_result(py, read, t)
@@ -1703,14 +1765,20 @@ impl Page {
 
     /// Extracts glyphs, painted paths, and images. Releases the GIL while parsing.
     fn content(&self, py: Python<'_>) -> PyResult<PageContent> {
-        let c = py.detach(|| self.0.content());
+        let (images, data) = py.detach(|| {
+            let mut c = self.0.content();
+            (std::mem::take(&mut c.images), c)
+        });
+        let data = Arc::new(data);
         Ok(PageContent {
-            glyphs: list(py, c.glyphs, Glyph)?,
-            paths: list(py, c.paths, Path)?,
-            images: list(py, c.images, Image)?,
-            fonts: list(py, c.fonts, FontInfo)?,
-            marked_contents: list(py, c.marked_contents, MarkedContent)?,
-            diagnostics: diagnostics(py, c.diagnostics)?,
+            page: self.0.clone(),
+            glyphs: shared_list(py, &data, |c| &c.glyphs, Glyph)?,
+            paths: shared_list(py, &data, |c| &c.paths, Path)?,
+            images: list(py, images, Image)?,
+            fonts: list(py, data.fonts.clone(), FontInfo)?,
+            marked_contents: list(py, data.marked_contents.clone(), MarkedContent)?,
+            diagnostics: diagnostics(py, data.diagnostics.clone())?,
+            data,
         })
     }
 

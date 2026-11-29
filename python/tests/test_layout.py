@@ -145,8 +145,18 @@ def test_tables_tagged() -> None:
     assert table.cells[0].layout.diagnostics == []
     assert pawdf.layout.tables_tagged(page, t, (0, 0, 50, 50)).tables == []
     assert len(pawdf.layout.tables_tagged(page, t, (150, 150, 0, 0)).tables) == 1
+    [reused] = pawdf.layout.tables_tagged(page.content(), t).tables
+    assert [c.layout.blocks[0].text for c in reused.cells] == ['ab', 'cd', 'ef', 'gh']
     with pytest.raises(ValueError, match='region'):
         pawdf.layout.tables_tagged(page, t, (float('nan'), 0, 1, 1))
+
+
+def test_layout_of_a_page_skips_images() -> None:
+    """A page is read without images; content already read keeps its image diagnostics."""
+    page = _page(b'BI /W 1 /H 1 /CS /G /BPC 3 ID \x00 EI')
+    assert [d.kind for d in page.content().diagnostics] == ['bad_image']
+    assert [d.kind for d in pawdf.layout.pdfminer(page.content()).diagnostics] == ['bad_image']
+    assert pawdf.layout.pdfminer(page).diagnostics == []
 
 
 def test_tables_borderless() -> None:
@@ -197,3 +207,30 @@ def test_tables_ruled() -> None:
     assert pawdf.layout.tables_ruled(page, snap_tolerance=0).tables != []
     with pytest.raises(ValueError, match='snap_tolerance'):
         pawdf.layout.tables_ruled(page, snap_tolerance=-1)
+
+
+def test_page_content_matches_page() -> None:
+    """Every function gives the same result for a page and for the content read from it."""
+    rules = b' '.join(
+        [b'%d %d m %d %d l' % (10, y, 110, y) for y in (790, 770, 750)]
+        + [b'%d %d m %d %d l' % (x, 790, x, 750) for x in (10, 60, 110)]
+    )
+    text = b'BT /F1 10 Tf 20 776 Td (ab) Tj 50 0 Td (cd) Tj -50 -20 Td (ef) Tj 50 0 Td (gh) Tj ET'
+    page = _page(rules + b' S ' + text)
+    content = page.content()
+
+    def boxes(found: pawdf.layout.Layout) -> list[tuple[object, ...]]:
+        return [(b.bbox, b.text) for b in found.blocks]
+
+    def cells(found: pawdf.layout.Tables) -> list[tuple[object, ...]]:
+        return [(c.row, c.col, c.bbox, boxes(c.layout)) for t in found.tables for c in t.cells]
+
+    assert boxes(pawdf.layout.pdfminer(content)) == boxes(pawdf.layout.pdfminer(page)) != []
+    region = [(0, 0, 200, 200)]
+    [a], [b] = (pawdf.layout.text_in_regions(s, region) for s in (content, page))
+    assert boxes(a) == boxes(b) != []
+    assert cells(pawdf.layout.tables_ruled(content)) == cells(pawdf.layout.tables_ruled(page)) != []
+    a, b = (pawdf.layout.tables_borderless(s, min_words_vertical=2) for s in (content, page))
+    assert cells(a) == cells(b) != []
+    with pytest.raises(TypeError):
+        pawdf.layout.pdfminer(b'')  # pyrefly: ignore  # ty: ignore

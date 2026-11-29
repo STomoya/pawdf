@@ -19,7 +19,7 @@ use crate::document::{Inner, Page, numbers, refs};
 use crate::font::Font;
 use crate::geom::{Matrix, Point, Rect};
 use crate::image::{ImageParts, expand_inline, read_image};
-use crate::model::{FillRule, Image, PageContent, Path, Segment};
+use crate::model::{ContentOptions, FillRule, Image, PageContent, Path, Segment};
 use crate::oc;
 use color::{Space, device_space, resolve_space};
 use state::{FontKey, GraphicsState, matrix, name, nums};
@@ -43,9 +43,15 @@ impl Page {
     /// Extracts glyphs, painted paths, and images. Never fails: problems become
     /// [`PageContent::diagnostics`].
     pub fn content(&self) -> PageContent {
+        self.content_with(&ContentOptions::default())
+    }
+
+    /// [`Page::content`], extracting only what `options` asks for.
+    pub fn content_with(&self, options: &ContentOptions) -> PageContent {
         let file = &self.doc.file;
         let resources = self.info.resources.as_deref().and_then(Object::as_dict);
         let mut interp = Interp::new(&self.doc, resources);
+        interp.decode_images = options.images;
         let streams = content_streams(file, self.info.obj, &mut interp.diags);
         let end = streams
             .last()
@@ -150,6 +156,7 @@ pub(crate) struct Interp<'a> {
     ops_left: usize,
     segments_left: usize,
     segment_budget_reported: bool,
+    decode_images: bool,
     /// Decoded image XObjects by object, so repeated placements decode once.
     images: HashMap<Ref, Option<Rc<ImageParts>>>,
     image_bytes_left: usize,
@@ -202,6 +209,7 @@ impl<'a> Interp<'a> {
             ops_left: MAX_OPERATIONS,
             segments_left: MAX_SEGMENTS,
             segment_budget_reported: false,
+            decode_images: true,
             images: HashMap::new(),
             image_bytes_left: MAX_IMAGE_BYTES,
             image_budget_reported: false,
@@ -551,6 +559,9 @@ impl<'a> Interp<'a> {
 
     /// Emits one image placement. `name` is `None` for inline images.
     fn place_image(&mut self, s: &Stream, name: Option<String>, at: Location, obj: Option<Ref>) {
+        if !self.decode_images {
+            return;
+        }
         let cached = obj.and_then(|r| self.images.get(&r).cloned());
         let parts = match cached {
             Some(parts) => parts,

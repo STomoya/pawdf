@@ -3,8 +3,8 @@ mod common;
 use common::{one_page, stream};
 use pawdf_core::DiagnosticKind;
 use pawdf_reader::{
-    CcittParams, ColorSpace, Document, ImageData, Matrix, PageContent, Point, Rect, Segment,
-    SoftMask,
+    CcittParams, ColorSpace, ContentOptions, Document, ImageData, Matrix, PageContent, Point, Rect,
+    Segment, SoftMask,
 };
 
 fn run(ops: &[u8], resources: &str, extra: &[(u32, &[u8])]) -> PageContent {
@@ -367,6 +367,26 @@ fn bad_image_parameters_are_diagnosed() {
         (0, ImageData::Jpx(b"jp2".to_vec()))
     );
     assert!(c.diagnostics.is_empty());
+}
+
+#[test]
+fn content_can_skip_images() {
+    let bad = stream("/Type /XObject /Subtype /Image /Width 1", b"\x00");
+    let page = Document::from_bytes(one_page(
+        b"0 0 m 1 1 l S /Im1 Do BI /W 1 /H 1 /CS /G /BPC 8 ID \x00 EI",
+        "<< /XObject << /Im1 5 0 R >> >>",
+        &[(5, &bad)],
+    ))
+    .unwrap()
+    .page(0)
+    .unwrap();
+    let full = page.content();
+    assert_eq!(full.images.len(), 1);
+    assert_eq!(kinds(&full), [DiagnosticKind::BadImage]);
+    let c = page.content_with(&ContentOptions { images: false });
+    assert!(c.images.is_empty());
+    assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+    assert_eq!(c.paths, full.paths);
 }
 
 #[test]

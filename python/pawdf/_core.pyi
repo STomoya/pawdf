@@ -716,7 +716,7 @@ class Layout:
         """Recoveries made while reading the page, then those made by layout analysis."""
 
 def layout_pdfminer(
-    page: Page,
+    page: Page | PageContent,
     *,
     line_overlap: float = 0.5,
     char_margin: float = 2.0,
@@ -763,7 +763,7 @@ def layout_pdfminer(
     """
 
 def layout_text_in_regions(
-    page: Page,
+    page: Page | PageContent,
     regions: Sequence[Rect],
     *,
     line_overlap: float = 0.5,
@@ -867,7 +867,7 @@ class Cell:
         """Its text, grouped with pdfminer.six's algorithm, with boxes in pdfminer's page space."""
 
 def layout_tables_tagged(
-    page: Page,
+    page: Page | PageContent,
     tree: StructTree,
     region: Rect | None = None,
     *,
@@ -914,7 +914,7 @@ def layout_tables_tagged(
     """
 
 def layout_tables_ruled(
-    page: Page,
+    page: Page | PageContent,
     region: Rect | None = None,
     *,
     snap_tolerance: float = 3.0,
@@ -973,7 +973,7 @@ def layout_tables_ruled(
     """
 
 def layout_tables_borderless(
-    page: Page,
+    page: Page | PageContent,
     region: Rect | None = None,
     *,
     min_words_vertical: int = 3,
