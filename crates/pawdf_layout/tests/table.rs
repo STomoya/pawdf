@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use pawdf_layout::Error;
 use pawdf_layout::pdfminer::Params;
 use pawdf_layout::table::{Table, tagged};
@@ -74,7 +76,7 @@ fn content(glyphs: Vec<Glyph>) -> PageContent {
 }
 
 fn el(role: &str, children: Vec<StructKid>) -> StructKid {
-    StructKid::Element(StructElement {
+    StructKid::Element(Arc::new(StructElement {
         role: role.into(),
         standard: role.into(),
         title: None,
@@ -86,16 +88,16 @@ fn el(role: &str, children: Vec<StructKid>) -> StructKid {
         row_span: 1,
         col_span: 1,
         children,
-    })
+    }))
 }
 
 fn span(kid: StructKid, rows: u32, cols: u32) -> StructKid {
     match kid {
-        StructKid::Element(e) => StructKid::Element(StructElement {
+        StructKid::Element(e) => StructKid::Element(Arc::new(StructElement {
             row_span: rows,
             col_span: cols,
-            ..e
-        }),
+            ..Arc::unwrap_or_clone(e)
+        })),
         k => k,
     }
 }

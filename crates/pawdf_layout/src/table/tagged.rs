@@ -125,7 +125,7 @@ fn find_tables<'a>(e: &'a StructElement, out: &mut Vec<&'a StructElement>) {
 
 fn elements(e: &StructElement) -> impl Iterator<Item = &StructElement> {
     e.children.iter().filter_map(|k| match k {
-        StructKid::Element(e) => Some(e),
+        StructKid::Element(e) => Some(e.as_ref()),
         _ => None,
     })
 }

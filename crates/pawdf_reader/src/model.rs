@@ -2,6 +2,7 @@
 //! space (bottom-left origin, y up, `/Rotate` not applied).
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use pawdf_core::{Diagnostic, Ref};
 
@@ -520,7 +521,7 @@ pub struct Widget {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StructTree {
     /// The children of `/StructTreeRoot`, in `/K` order.
-    pub roots: Vec<StructElement>,
+    pub roots: Vec<Arc<StructElement>>,
     /// Recoveries made while reading the tree.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -560,7 +561,7 @@ pub struct StructElement {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StructKid {
     /// A child element.
-    Element(StructElement),
+    Element(Arc<StructElement>),
     /// A marked-content sequence, from an integer `/MCID` or an `/MCR` dictionary.
     MarkedContent(MarkedContentRef),
     /// A PDF object, from an `/OBJR` dictionary.

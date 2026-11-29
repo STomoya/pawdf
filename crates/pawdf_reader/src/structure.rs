@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use pawdf_core::{DiagnosticKind, Dict, Location, Object, Ref};
 
@@ -156,7 +157,7 @@ impl<'a> Walk<'a> {
                             self.cx.bad(at);
                         } else {
                             let e = self.element(kd, item_at, item.as_ref(), me, pg, depth + 1);
-                            out.push(StructKid::Element(e));
+                            out.push(StructKid::Element(Arc::new(e)));
                         }
                     }
                 },
