@@ -32,6 +32,14 @@ def test_page_content() -> None:
     assert mask.data == b'\x02'
 
 
+def test_no_soft_mask() -> None:
+    """An image without a soft mask says so on every access."""
+    res = b'<< /XObject << /Im 6 0 R >> >>'
+    [i] = pawdf.Document(_pdf(b'/Im Do', res, extra=(_image(b'', b'\x01'),)))[0].content().images
+    assert i.smask is None
+    assert i.smask is None
+
+
 def test_layout_and_tables() -> None:
     """Every level of a layout and of its tables is built once."""
     rules = b' '.join(
@@ -44,7 +52,9 @@ def test_layout_and_tables() -> None:
     assert repr(found) == f'Layout(blocks={len(found.blocks)}, diagnostics=0)'
     assert found.blocks is found.blocks
     block = found.blocks[0]
+    before = repr(block)
     assert block.lines is block.lines
+    assert repr(block) == before
     assert block.lines[0].words is block.lines[0].words
     tables = pawdf.layout.tables_ruled(page)
     assert repr(tables) == 'Tables(tables=1, diagnostics=0)'
@@ -52,7 +62,10 @@ def test_layout_and_tables() -> None:
     table = tables.tables[0]
     assert repr(table) == 'Table(rows=1, cols=2, cells=2)'
     assert table.cells is table.cells
-    assert table.cells[0].layout is table.cells[0].layout
+    cell = table.cells[0].layout
+    assert table.cells[0].layout is cell
+    assert [b.text for b in cell.blocks] == ['ab']
+    assert cell.diagnostics == []
 
 
 def test_structure_tree() -> None:
@@ -62,7 +75,9 @@ def test_structure_tree() -> None:
     assert repr(t) == 'StructTree(roots=1, diagnostics=0)'
     assert t.roots is t.roots
     (div,) = t.roots
+    before = repr(div)
     assert div.children is div.children
+    assert repr(div) == before
     del t
     [p] = div.children
     assert isinstance(p, pawdf.StructElement)

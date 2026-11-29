@@ -595,17 +595,18 @@ impl SoftMask {
 /// A placed image.
 #[pyclass(frozen, module = "pawdf._core")]
 struct Image {
+    /// Its `smask` is moved into `smask` below.
     image: r::Image,
     data: PyOnceLock<Py<PyBytes>>,
-    smask: PyOnceLock<Option<Py<SoftMask>>>,
+    smask: Lazy<Option<r::SoftMask>, Option<Py<SoftMask>>>,
 }
 
 impl Image {
-    fn new(image: r::Image) -> Self {
+    fn new(mut image: r::Image) -> Self {
         Image {
+            smask: Lazy::new(image.smask.take()),
             image,
             data: PyOnceLock::new(),
-            smask: PyOnceLock::new(),
         }
     }
 }
@@ -712,14 +713,14 @@ impl Image {
 
     #[getter]
     fn smask(&self, py: Python<'_>) -> PyResult<Option<Py<SoftMask>>> {
-        let smask = self.smask.get_or_try_init(py, || {
-            let mask = self.image.smask.clone().map(|mask| SoftMask {
-                mask,
-                data: PyOnceLock::new(),
-            });
-            mask.map(|m| Py::new(py, m)).transpose()
+        let built = self.smask.get(py, |mask| {
+            mask.map(|mask| {
+                let data = PyOnceLock::new();
+                Py::new(py, SoftMask { mask, data })
+            })
+            .transpose()
         })?;
-        Ok(smask.as_ref().map(|m| m.clone_ref(py)))
+        Ok(built.as_ref().map(|m| m.clone_ref(py)))
     }
 
     #[getter]

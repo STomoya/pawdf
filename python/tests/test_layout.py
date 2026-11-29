@@ -123,6 +123,7 @@ def test_tables_tagged() -> None:
     )
     doc = pawdf.Document(_pdf(content, FONT_RES, extra=tree, catalog_extra=b'/StructTreeRoot 6 0 R'))
     page, t = doc[0], doc.structure_tree()
+    assert t.roots[0].children
     found = pawdf.layout.tables_tagged(page, t)
     assert found.diagnostics == []
     assert repr(found) == 'Tables(tables=1, diagnostics=0)'
