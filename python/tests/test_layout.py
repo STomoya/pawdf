@@ -225,12 +225,16 @@ def test_page_content_matches_page() -> None:
     def cells(found: pawdf.layout.Tables) -> list[tuple[object, ...]]:
         return [(c.row, c.col, c.bbox, boxes(c.layout)) for t in found.tables for c in t.cells]
 
-    assert boxes(pawdf.layout.pdfminer(content)) == boxes(pawdf.layout.pdfminer(page)) != []
+    from_content, from_page = (pawdf.layout.pdfminer(s) for s in (content, page))
+    assert boxes(from_content) == boxes(from_page) != []
+    assert [d.kind for d in from_content.diagnostics] == [d.kind for d in from_page.diagnostics]
     region = [(0, 0, 200, 200)]
     [a], [b] = (pawdf.layout.text_in_regions(s, region) for s in (content, page))
     assert boxes(a) == boxes(b) != []
     assert cells(pawdf.layout.tables_ruled(content)) == cells(pawdf.layout.tables_ruled(page)) != []
     a, b = (pawdf.layout.tables_borderless(s, min_words_vertical=2) for s in (content, page))
     assert cells(a) == cells(b) != []
-    with pytest.raises(TypeError):
+    content.glyphs.clear()
+    assert boxes(pawdf.layout.pdfminer(content)) == boxes(from_page)
+    with pytest.raises(TypeError, match='expected Page or PageContent, not bytes'):
         pawdf.layout.pdfminer(b'')  # pyrefly: ignore  # ty: ignore

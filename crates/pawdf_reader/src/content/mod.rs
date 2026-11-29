@@ -380,8 +380,10 @@ impl<'a> Interp<'a> {
             },
             b"BI" => match args {
                 [stray @ .., Object::Stream(s)] => {
-                    let s = Stream::new(expand_inline(&s.dict), s.raw().to_vec());
-                    self.place_image(&s, None, op.location, None);
+                    if self.decode_images {
+                        let s = Stream::new(expand_inline(&s.dict), s.raw().to_vec());
+                        self.place_image(&s, None, op.location, None);
+                    }
                     stray.is_empty()
                 }
                 _ => false,

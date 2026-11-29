@@ -2,7 +2,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyIndexError, PyOverflowError, PyValueError};
+use pyo3::exceptions::{PyException, PyIndexError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyRange, PyTuple};
 
@@ -653,8 +653,9 @@ impl Image {
 /// Everything extracted from one page, in content-stream order.
 #[pyclass(frozen, module = "pawdf._core")]
 struct PageContent {
-    /// The page this was read from, and its content without `images`, for the layout functions.
-    page: r::Page,
+    /// For the layout functions: the page's geometry and its content without `images`. Not the
+    /// `r::Page`, which would keep the whole document alive.
+    geometry: Geometry,
     data: Arc<r::PageContent>,
     #[pyo3(get)]
     glyphs: Py<PyList>,
@@ -1362,33 +1363,69 @@ fn layout_result(py: Python<'_>, read: &[Py<Diagnostic>], l: layout::Layout) -> 
     })
 }
 
+/// What layout analysis needs from a page besides its content.
+#[derive(Clone, Copy)]
+struct Geometry {
+    index: usize,
+    media_box: r::Rect,
+    rotate: r::Rotation,
+    display_matrix: r::Matrix,
+}
+
+impl Geometry {
+    fn of(page: &r::Page) -> Self {
+        Geometry {
+            index: page.index(),
+            media_box: page.media_box(),
+            rotate: page.rotate(),
+            display_matrix: page.display_matrix(),
+        }
+    }
+}
+
 /// The first argument of the layout functions.
-#[derive(FromPyObject)]
 enum Source<'py> {
     Page(Bound<'py, Page>),
     Content(Bound<'py, PageContent>),
 }
 
+impl<'py> FromPyObject<'_, 'py> for Source<'py> {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(page) = obj.cast::<Page>() {
+            Ok(Source::Page(page.to_owned()))
+        } else if let Ok(content) = obj.cast::<PageContent>() {
+            Ok(Source::Content(content.to_owned()))
+        } else {
+            Err(PyTypeError::new_err(format!(
+                "expected Page or PageContent, not {}",
+                obj.get_type().name()?
+            )))
+        }
+    }
+}
+
 impl Source<'_> {
-    /// Runs `f` on the page and its content with the GIL released, returning the reading
+    /// Runs `f` on the page's geometry and content with the GIL released, returning the reading
     /// diagnostics with its result. A `Page` is read here, without images.
     fn read<T: Send>(
         &self,
         py: Python<'_>,
-        f: impl Send + FnOnce(&r::Page, &r::PageContent) -> T,
+        f: impl Send + FnOnce(&Geometry, &r::PageContent) -> T,
     ) -> (Vec<r::Diagnostic>, T) {
         match self {
             Source::Page(page) => {
                 let p = &page.get().0;
                 py.detach(|| {
                     let content = p.content_with(&r::ContentOptions { images: false });
-                    let out = f(p, &content);
+                    let out = f(&Geometry::of(p), &content);
                     (content.diagnostics, out)
                 })
             }
             Source::Content(content) => {
                 let c = content.get();
-                py.detach(|| (c.data.diagnostics.clone(), f(&c.page, &c.data)))
+                py.detach(|| (c.data.diagnostics.clone(), f(&c.geometry, &c.data)))
             }
         }
     }
@@ -1418,7 +1455,7 @@ fn layout_pdfminer(
         detect_vertical,
     };
     let (read, result) = page.read(py, |p, content| {
-        layout::pdfminer::analyze(content, p.media_box(), p.rotate(), &params)
+        layout::pdfminer::analyze(content, p.media_box, p.rotate, &params)
     });
     let l = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
     layout_result(py, &shared_diagnostics(py, read)?, l)
@@ -1455,9 +1492,9 @@ fn layout_text_in_regions(
     let (read, result) = page.read(py, |p, content| {
         layout::pdfminer::analyze_regions(
             content,
-            p.media_box(),
-            p.rotate(),
-            &p.display_matrix(),
+            p.media_box,
+            p.rotate,
+            &p.display_matrix,
             &regions,
             &params,
         )
@@ -1625,10 +1662,10 @@ fn layout_tables_tagged(
         layout::table::tagged(
             content,
             tree,
-            p.index(),
-            p.media_box(),
-            p.rotate(),
-            &p.display_matrix(),
+            p.index,
+            p.media_box,
+            p.rotate,
+            &p.display_matrix,
             region,
             &params,
         )
@@ -1675,9 +1712,9 @@ fn layout_tables_ruled(
     let (read, result) = page.read(py, |p, content| {
         layout::table::ruled(
             content,
-            p.media_box(),
-            p.rotate(),
-            &p.display_matrix(),
+            p.media_box,
+            p.rotate,
+            &p.display_matrix,
             region,
             &ruling,
             &params,
@@ -1720,9 +1757,9 @@ fn layout_tables_borderless(
     let (read, result) = page.read(py, |p, content| {
         layout::table::borderless(
             content,
-            p.media_box(),
-            p.rotate(),
-            &p.display_matrix(),
+            p.media_box,
+            p.rotate,
+            &p.display_matrix,
             region,
             &align,
             &params,
@@ -1771,7 +1808,7 @@ impl Page {
         });
         let data = Arc::new(data);
         Ok(PageContent {
-            page: self.0.clone(),
+            geometry: Geometry::of(&self.0),
             glyphs: shared_list(py, &data, |c| &c.glyphs, Glyph)?,
             paths: shared_list(py, &data, |c| &c.paths, Path)?,
             images: list(py, images, Image)?,

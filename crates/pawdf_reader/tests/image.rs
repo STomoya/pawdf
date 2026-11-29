@@ -372,10 +372,12 @@ fn bad_image_parameters_are_diagnosed() {
 #[test]
 fn content_can_skip_images() {
     let bad = stream("/Type /XObject /Subtype /Image /Width 1", b"\x00");
+    let helv: &[u8] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
     let page = Document::from_bytes(one_page(
-        b"0 0 m 1 1 l S /Im1 Do BI /W 1 /H 1 /CS /G /BPC 8 ID \x00 EI",
-        "<< /XObject << /Im1 5 0 R >> >>",
-        &[(5, &bad)],
+        b"0 0 m 1 1 l S /Figure << /MCID 0 >> BDC /Im1 Do BI /W 1 /H 1 /CS /G /BPC 8 ID \x00 EI \
+          BT /F1 10 Tf (a) Tj ET EMC",
+        "<< /XObject << /Im1 5 0 R >> /Font << /F1 6 0 R >> >>",
+        &[(5, &bad), (6, helv)],
     ))
     .unwrap()
     .page(0)
@@ -386,7 +388,14 @@ fn content_can_skip_images() {
     let c = page.content_with(&ContentOptions { images: false });
     assert!(c.images.is_empty());
     assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
-    assert_eq!(c.paths, full.paths);
+    assert_eq!(
+        (&c.glyphs, &c.paths, &c.fonts),
+        (&full.glyphs, &full.paths, &full.fonts)
+    );
+    // Only the image range differs: there are no images to point at.
+    let mut marked = full.marked_contents.clone();
+    marked[0].images = 0..0;
+    assert_eq!(c.marked_contents, marked);
 }
 
 #[test]
