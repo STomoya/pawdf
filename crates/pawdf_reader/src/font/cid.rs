@@ -88,7 +88,7 @@ impl Cid {
                 u16::from_be_bytes([*m.get(i)?, *m.get(i + 1)?])
             }
         };
-        tt.unicode(gid).map(str::to_owned)
+        tt.unicode(gid).map(String::from)
     }
 }
 
