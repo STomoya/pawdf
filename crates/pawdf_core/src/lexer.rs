@@ -314,6 +314,28 @@ fn parse_number(word: &[u8]) -> Option<Token> {
     if digits == 0 || dots > 1 {
         return None;
     }
+    if digits <= 15 {
+        let (mut m, mut frac, mut seen_dot) = (0i64, 0, false);
+        for &b in body {
+            if b == b'.' {
+                seen_dot = true;
+            } else {
+                m = m * 10 + i64::from(b - b'0');
+                frac += usize::from(seen_dot);
+            }
+        }
+        let neg = word.first() == Some(&b'-');
+        if dots == 0 {
+            return Some(Token::Int(if neg { -m } else { m }));
+        }
+        const POW10: [f64; 16] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+        ];
+        // Both operands are exact, so one correctly rounded division matches `str::parse`
+        // (Clinger's fast path).
+        let v = m as f64 / POW10[frac];
+        return Some(Token::Real(if neg { -v } else { v }));
+    }
     let text = std::str::from_utf8(word).ok()?;
     if dots == 0
         && let Ok(i) = text.parse::<i64>()
@@ -354,6 +376,41 @@ mod tests {
                 Token::Real(1e20),
             ]
         );
+    }
+
+    #[test]
+    fn number_fast_path_matches_std() {
+        for s in [
+            "-0",
+            "+0",
+            "-0.0",
+            "-.5",
+            "6.",
+            "0.1",
+            "0.3",
+            "3.14159",
+            "-123.456",
+            "999999999999999",
+            "-999999999999999",
+            "99999999999999.9",
+            "0.000000000000001",
+            "1234567890123456",
+            "9999999999999999.9",
+            "9223372036854775808",
+            "+.7",
+        ] {
+            let tok = parse_number(s.as_bytes());
+            let want = match s.parse::<i64>() {
+                Ok(i) => Token::Int(i),
+                Err(_) => Token::Real(s.parse::<f64>().unwrap()),
+            };
+            match (tok, want) {
+                (Some(Token::Real(a)), Token::Real(b)) => {
+                    assert_eq!(a.to_bits(), b.to_bits(), "{s}")
+                }
+                (got, want) => assert_eq!(got, Some(want), "{s}"),
+            }
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::diag::{DiagnosticKind, Diagnostics, Origin};
-use crate::lexer::{Lexer, Token, is_whitespace};
+use crate::lexer::{Lexer, Token, is_regular, is_whitespace};
 use crate::object::{Dict, Name, Object, Ref, Stream};
 
 /// Maximum array/dictionary nesting. Deeper input is cut off to keep recursion bounded.
@@ -72,6 +72,9 @@ fn parse_with_depth(
 
 /// After an integer `num`, checks for `gen R` and consumes it if present.
 fn try_ref(lex: &mut Lexer, num: i64) -> Option<Ref> {
+    if !looks_like_ref(lex.data(), lex.pos()) {
+        return None;
+    }
     let save = lex.pos();
     let r = (|| {
         let num = u32::try_from(num).ok()?;
@@ -88,6 +91,28 @@ fn try_ref(lex: &mut Lexer, num: i64) -> Option<Ref> {
         lex.set_pos(save);
     }
     r
+}
+
+/// A cheap pre-check that `gen R` follows `i`. False positives are fine: the token path
+/// decides.
+fn looks_like_ref(d: &[u8], i: usize) -> bool {
+    let mut lex = Lexer::at(d, i);
+    lex.skip_whitespace();
+    let mut i = lex.pos();
+    if matches!(d.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let start = i;
+    while d.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    if i == start {
+        return false;
+    }
+    lex.set_pos(i);
+    lex.skip_whitespace();
+    let i = lex.pos();
+    d.get(i) == Some(&b'R') && d.get(i + 1).is_none_or(|&b| !is_regular(b))
 }
 
 fn parse_array(lex: &mut Lexer, origin: Origin, diags: &mut Diagnostics, depth: usize) -> Object {
@@ -127,24 +152,26 @@ fn parse_dict(lex: &mut Lexer, origin: Origin, diags: &mut Diagnostics, depth: u
         match tok {
             Token::DictClose => break,
             Token::Name(key) => {
-                // `/Key >>` has no value; treat it as null and end the dictionary.
-                if let Some((_, Token::DictClose)) = lex.peek_token() {
-                    diags.push(DiagnosticKind::BadObject, origin.at(start));
-                    entries.push((Name(key), Object::Null));
-                    continue;
-                }
-                // `/Key endobj`: the value and the closing `>>` are both missing.
-                if let Some((_, Token::Keyword(k))) = lex.peek_token()
-                    && (k == b"endobj" || k == b"stream")
-                {
-                    diags.push(DiagnosticKind::BadObject, origin.at(start));
-                    entries.push((Name(key), Object::Null));
-                    break;
-                }
                 let Some((vstart, vtok)) = lex.next_token() else {
                     diags.push(DiagnosticKind::BadObject, origin.at(lex.pos()));
                     break;
                 };
+                // `/Key >>` has no value; treat it as null and end the dictionary.
+                if vtok == Token::DictClose {
+                    diags.push(DiagnosticKind::BadObject, origin.at(start));
+                    entries.push((Name(key), Object::Null));
+                    lex.set_pos(vstart);
+                    continue;
+                }
+                // `/Key endobj`: the value and the closing `>>` are both missing.
+                if let Token::Keyword(k) = &vtok
+                    && (k == b"endobj" || k == b"stream")
+                {
+                    diags.push(DiagnosticKind::BadObject, origin.at(start));
+                    entries.push((Name(key), Object::Null));
+                    lex.set_pos(vstart);
+                    break;
+                }
                 let value = parse_with_depth(lex, vstart, vtok, origin, diags, depth);
                 if !seen.insert(key.clone()) {
                     diags.push(DiagnosticKind::BadObject, origin.at(start));
@@ -197,13 +224,13 @@ pub(crate) fn parse_indirect_end(
         diags.push(DiagnosticKind::BadObject, Origin::File.at(lex.pos()));
         return Some((r, Object::Null, lex.pos()));
     };
-    match (obj, lex.peek_token()) {
+    let end = lex.pos();
+    match (obj, lex.next_token()) {
         (Object::Dict(dict), Some((_, Token::Keyword(k)))) if k == b"stream" => {
-            lex.next_token();
             let (raw, end) = stream_data(data, lex.pos(), &dict, length_of, diags);
             Some((r, Object::Stream(Stream::new(dict, raw)), end))
         }
-        (obj, _) => Some((r, obj, lex.pos())),
+        (obj, _) => Some((r, obj, end)),
     }
 }
 
@@ -336,6 +363,17 @@ mod tests {
                 Object::Int(3)
             ])
         );
+    }
+
+    #[test]
+    fn ref_precheck_keeps_odd_spellings() {
+        let r = |num, generation| Object::Ref(Ref { num, generation });
+        assert_eq!(parse(b"7 %c\n 1 %c\r R").0, r(7, 1));
+        assert_eq!(parse(b"7 +0 R").0, r(7, 0));
+        assert_eq!(parse(b"[7 0 R]").0, Object::Array(vec![r(7, 0)]));
+        assert_eq!(parse(b"7 0 RG").0, Object::Int(7));
+        assert_eq!(parse(b"7 0.0 R").0, Object::Int(7));
+        assert_eq!(parse(b"7 99999 R").0, Object::Int(7));
     }
 
     #[test]

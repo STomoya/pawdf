@@ -88,16 +88,17 @@ fn inline_image(lex: &mut Lexer, bi: usize, origin: Origin, diags: &mut Diagnost
         match tok {
             Token::Keyword(k) if k == b"ID" => break,
             Token::Name(key) => {
-                // `/BPC ID`: the value is missing, so `ID` still starts the data.
-                if let Some((_, Token::Keyword(k))) = lex.peek_token()
-                    && k == b"ID"
-                {
-                    diags.push(DiagnosticKind::BadObject, origin.at(start));
-                    continue;
-                }
                 let Some((vstart, vtok)) = lex.next_token() else {
                     continue;
                 };
+                // `/BPC ID`: the value is missing, so `ID` still starts the data.
+                if let Token::Keyword(k) = &vtok
+                    && k == b"ID"
+                {
+                    diags.push(DiagnosticKind::BadObject, origin.at(start));
+                    lex.set_pos(vstart);
+                    continue;
+                }
                 let value = parse_object_from(lex, vstart, vtok, origin, diags);
                 if dict.contains_key(&key) {
                     diags.push(DiagnosticKind::BadObject, origin.at(start));
