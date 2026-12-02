@@ -98,6 +98,9 @@ impl TrueType {
     /// The Unicode text the font's Unicode `cmap` gives `gid`. The full-repertoire subtable
     /// wins over the other Unicode one; within a subtable the lowest codepoint wins.
     pub fn unicode(&self, gid: u16) -> Option<char> {
+        if gid == 0 {
+            return None;
+        }
         self.by_gid.get_or_init(|| self.invert()).get(&gid).copied()
     }
 
@@ -235,6 +238,12 @@ mod tests {
     }
 
     #[test]
+    fn full_repertoire_subtable_wins_over_an_earlier_bmp_one() {
+        let t = parse(&sfnt(&[(3, 1, &[(0x41, 5)]), (0, 4, &[(0x42, 5)])])).unwrap();
+        assert_eq!(t.unicode(5), Some('B'));
+    }
+
+    #[test]
     fn simple_codes_through_symbol_or_mac() {
         let t = parse(&sfnt(&[(3, 0, &[(0xF041, 7), (0x42, 8)])])).unwrap();
         assert_eq!((t.simple_gid(0x41), t.simple_gid(0x42)), (Some(7), Some(8)));
@@ -246,6 +255,7 @@ mod tests {
     fn notdef_is_never_a_mapping() {
         let t = parse(&sfnt(&[(3, 1, &[(0x41, 0)])])).unwrap();
         assert_eq!(t.unicode(0), None);
+        assert!(t.by_gid.get().is_none());
         let t = parse(&sfnt(&[(3, 0, &[(0xF041, 0), (0x41, 7)])])).unwrap();
         assert_eq!(t.simple_gid(0x41), Some(7));
     }
