@@ -1073,3 +1073,14 @@ fn older_free_row_does_not_block_repair_of_damaged_update() {
     assert_eq!(file.resolve(r(3)), &Object::String(b"new".to_vec()));
     assert!(file.objects().contains(&r(3)));
 }
+
+/// Member 3 is its own object stream's `/DecodeParms`, so it is marked failed while the
+/// stream loads and its slot fills afterwards. Every resolve must agree with the first.
+#[test]
+fn member_that_is_its_streams_length_resolves_consistently() {
+    let objstm =
+        "<< /Type /ObjStm /N 1 /First 4 /Length 5 /DecodeParms 3 0 R >>\nstream\n3 0 5\nendstream";
+    let file = File::from_bytes(objstm_member_pdf(Some(objstm), 1)).unwrap();
+    let first = file.resolve(r(3)).clone();
+    assert_eq!(file.resolve(r(3)), &first);
+}

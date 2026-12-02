@@ -259,6 +259,11 @@ impl File {
     /// any other absence in a damaged xref, falls back to the repaired table. Each failure is
     /// diagnosed once.
     fn find(&self, r: Ref, depth: usize) -> Option<&Object> {
+        // A filled slot wins even over `failed`: a member re-entered while its object stream
+        // loads fails at first, then fills.
+        if let Some(o) = self.table.cache.get(&r.num).and_then(OnceLock::get) {
+            return Some(o);
+        }
         if lock(&self.missing).contains(&r.num) {
             return None;
         }
