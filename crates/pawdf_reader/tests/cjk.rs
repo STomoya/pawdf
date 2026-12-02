@@ -267,6 +267,33 @@ fn identity_truetype_uses_font_cmap() {
 }
 
 #[test]
+fn tounicode_miss_falls_back_to_the_font_cmap() {
+    let (f, d) = type0(
+        "/Identity-H",
+        "/CIDToGIDMap /Identity /FontDescriptor 7 0 R",
+    );
+    let f = f.replace("/DescendantFonts", "/ToUnicode 9 0 R /DescendantFonts");
+    let desc = b"<< /Type /FontDescriptor /FontName /Foo /Flags 4 /FontFile2 8 0 R >>";
+    let ff = stream("", &common::sfnt(&[(3, 1, &[(0x65E5, 3)])]));
+    let tu = stream(
+        "",
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <0041> endbfchar",
+    );
+    let c = run(
+        b"BT /F1 1 Tf <00010003> Tj ET",
+        &[
+            (5, f.as_bytes()),
+            (6, d.as_bytes()),
+            (7, desc),
+            (8, &ff),
+            (9, &tu),
+        ],
+    );
+    assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
+    assert_eq!(texts(&c), ["A", "\u{65E5}"]);
+}
+
+#[test]
 fn short_cid_to_gid_map_and_garbage_program() {
     let program = common::sfnt(&[(3, 1, &[(0x65E5, 3)])]);
     let c = identity_truetype("9 0 R", &program, &[0, 5]);

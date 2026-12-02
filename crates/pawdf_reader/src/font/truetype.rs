@@ -1,7 +1,7 @@
 //! Glyph-to-Unicode data from an embedded TrueType or OpenType program's `cmap`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pawdf_core::{DiagnosticKind, Diagnostics, Dict, File, Location, Object, Ref};
 use ttf_parser::{PlatformId, RawFace, Tag, cmap};
@@ -16,8 +16,18 @@ const MAX_CODEPOINT: u32 = 0x2FFFF;
 /// The parts of a font's `cmap` the reader uses.
 #[derive(Debug, Clone)]
 pub(crate) struct TrueType {
-    by_gid: HashMap<u16, String>,
+    cmap: Vec<u8>,
+    /// The indices of the Unicode subtables to invert, in priority order.
+    unicode: [Option<u16>; 2],
+    /// Inverted on first use: it is only a last-resort fallback, and probing every codepoint
+    /// costs far more than parsing the font.
+    by_gid: OnceLock<HashMap<u16, char>>,
     simple: [Option<u16>; 256],
+}
+
+/// GID 0 is `.notdef`: a code reaching it has no glyph, let alone a character.
+fn gid(s: &cmap::Subtable, c: u32) -> Option<u16> {
+    s.glyph_index(c).map(|g| g.0).filter(|&g| g != 0)
 }
 
 impl TrueType {
@@ -44,7 +54,7 @@ impl TrueType {
                     let offset = u64::from(base) + u64::from(at.map_or(0, u32::from_be_bytes));
                     diags.push(DiagnosticKind::BadFont, Location::Stream { obj, offset });
                 }
-                s
+                s.map(|s| (i, s))
             })
             .collect();
         // A font may declare up to 65535 records, all pointing at one subtable, so only
@@ -55,22 +65,17 @@ impl TrueType {
                 (PlatformId::Windows, 10) | (PlatformId::Unicode, 4 | 6)
             )
         };
-        let unicode = || subtables.iter().copied().filter(|s| s.is_unicode());
-        let picked = [unicode().find(full), unicode().find(|s| !full(s))];
-        let mut by_gid = HashMap::new();
-        // GID 0 is `.notdef`: a code reaching it has no glyph, let alone a character.
-        let gid = |s: &cmap::Subtable, c: u32| s.glyph_index(c).filter(|g| g.0 != 0);
-        for sub in picked.into_iter().flatten() {
-            for cp in 0..=MAX_CODEPOINT {
-                if let (Some(g), Some(c)) = (gid(&sub, cp), char::from_u32(cp)) {
-                    by_gid.entry(g.0).or_insert_with(|| c.to_string());
-                }
-            }
-        }
+        let unicode = |want: bool| {
+            subtables
+                .iter()
+                .find(|(_, s)| s.is_unicode() && full(s) == want)
+                .map(|&(i, _)| i)
+        };
+        let unicode = [unicode(true), unicode(false)];
         let find = |platform: PlatformId, encoding: u16| {
             subtables
                 .iter()
-                .copied()
+                .map(|&(_, s)| s)
                 .find(|s| s.platform_id == platform && s.encoding_id == encoding)
         };
         let symbol = find(PlatformId::Windows, 0);
@@ -80,16 +85,40 @@ impl TrueType {
             // §9.6.5.4: a (3,0) subtable maps codes at 0xF000 + code, or at the code itself.
             *slot = symbol
                 .and_then(|s| gid(&s, 0xF000 + code).or_else(|| gid(&s, code)))
-                .or_else(|| mac.and_then(|s| gid(&s, code)))
-                .map(|g| g.0);
+                .or_else(|| mac.and_then(|s| gid(&s, code)));
         }
-        Some(TrueType { by_gid, simple })
+        Some(TrueType {
+            cmap: data,
+            unicode,
+            by_gid: OnceLock::new(),
+            simple,
+        })
     }
 
     /// The Unicode text the font's Unicode `cmap` gives `gid`. The full-repertoire subtable
     /// wins over the other Unicode one; within a subtable the lowest codepoint wins.
-    pub fn unicode(&self, gid: u16) -> Option<&str> {
-        self.by_gid.get(&gid).map(String::as_str)
+    pub fn unicode(&self, gid: u16) -> Option<char> {
+        self.by_gid.get_or_init(|| self.invert()).get(&gid).copied()
+    }
+
+    fn invert(&self) -> HashMap<u16, char> {
+        let mut by_gid = HashMap::new();
+        let Some(table) = cmap::Table::parse(&self.cmap) else {
+            return by_gid;
+        };
+        for sub in self
+            .unicode
+            .iter()
+            .flatten()
+            .filter_map(|&i| table.subtables.get(i))
+        {
+            for cp in 0..=MAX_CODEPOINT {
+                if let (Some(g), Some(c)) = (gid(&sub, cp), char::from_u32(cp)) {
+                    by_gid.entry(g).or_insert(c);
+                }
+            }
+        }
+        by_gid
     }
 
     /// The glyph a simple font's code selects through the built-in `cmap` (§9.6.5.4).
@@ -198,8 +227,9 @@ mod tests {
     #[test]
     fn inverts_unicode_subtables() {
         let t = parse(&sfnt(&[(3, 1, &[(0x41, 5), (0xC0, 5), (0x65E5, 9)])])).unwrap();
-        assert_eq!(t.unicode(5), Some("A"));
-        assert_eq!(t.unicode(9), Some("\u{65E5}"));
+        assert!(t.by_gid.get().is_none());
+        assert_eq!(t.unicode(5), Some('A'));
+        assert_eq!(t.unicode(9), Some('\u{65E5}'));
         assert_eq!(t.unicode(1), None);
         assert_eq!(t.simple_gid(0x41), None);
     }
@@ -226,7 +256,7 @@ mod tests {
         let records: Vec<_> = (0..3000).map(|_| (3, 1, one)).collect();
         let start = std::time::Instant::now();
         let t = parse(&sfnt(&records)).unwrap();
-        assert_eq!(t.unicode(5), Some("A"));
+        assert_eq!(t.unicode(5), Some('A'));
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
@@ -293,7 +323,7 @@ mod tests {
         let program = crate::testutil::sfnt_tables(&[(*b"cmap", &cmap)]);
         let mut d = Diagnostics::new();
         let t = TrueType::parse(&program, OBJ, &mut d).unwrap();
-        assert_eq!(t.unicode(5), Some("A"));
+        assert_eq!(t.unicode(5), Some('A'));
         let base = program.windows(cmap.len()).position(|w| w == cmap).unwrap() as u64;
         let got: Vec<_> = d.as_slice().iter().map(|d| (d.kind, d.location)).collect();
         let at = Location::Stream {

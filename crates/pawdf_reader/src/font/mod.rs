@@ -362,7 +362,7 @@ pub(crate) fn load_font(
                 .and_then(|t| t.lookup(&[code]))
                 .or_else(|| {
                     let tt = builtin_cmap.as_ref()?;
-                    tt.unicode(tt.simple_gid(code)?).map(str::to_owned)
+                    tt.unicode(tt.simple_gid(code)?).map(String::from)
                 })
                 .or_else(|| {
                     names
