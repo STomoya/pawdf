@@ -46,8 +46,6 @@ pub(crate) fn apply(data: Vec<u8>, params: &Dict) -> FilterResult {
 /// Decodes in place: row `k` is read from `k * (row_len + 1)` and written to `k * row_len`,
 /// so writes never overtake unread input. One loop per filter type lets them vectorize.
 fn png(mut data: Vec<u8>, row_len: usize, bpp: usize) -> Vec<u8> {
-    // No row is longer than the data, however large `/Columns` claims rows are.
-    let zero = vec![0u8; row_len.min(data.len())];
     let (mut read, mut write) = (0, 0);
     while read < data.len() {
         let kind = data[read];
@@ -56,23 +54,26 @@ fn png(mut data: Vec<u8>, row_len: usize, bpp: usize) -> Vec<u8> {
         data.copy_within(read + 1..end, write);
         let (done, rest) = data.split_at_mut(write);
         let cur = &mut rest[..n];
-        let prev = match write.checked_sub(row_len) {
-            Some(p) => &done[p..p + n],
-            None => &zero[..n],
-        };
+        let prev = write.checked_sub(row_len).map(|p| &done[p..p + n]);
         let lead = bpp.min(n);
-        match kind {
-            1 => {
+        // On the first row the previous row is all zero: Up is a no-op, Paeth reduces to Sub.
+        match (kind, prev) {
+            (1, _) | (4, None) => {
                 for i in bpp..n {
                     cur[i] = cur[i].wrapping_add(cur[i - bpp]);
                 }
             }
-            2 => {
+            (2, Some(prev)) => {
                 for (c, p) in cur.iter_mut().zip(prev) {
                     *c = c.wrapping_add(*p);
                 }
             }
-            3 => {
+            (3, None) => {
+                for i in bpp..n {
+                    cur[i] = cur[i].wrapping_add(cur[i - bpp] / 2);
+                }
+            }
+            (3, Some(prev)) => {
                 for i in 0..lead {
                     cur[i] = cur[i].wrapping_add(prev[i] / 2);
                 }
@@ -81,7 +82,7 @@ fn png(mut data: Vec<u8>, row_len: usize, bpp: usize) -> Vec<u8> {
                     cur[i] = cur[i].wrapping_add(avg as u8);
                 }
             }
-            4 => {
+            (4, Some(prev)) => {
                 for i in 0..lead {
                     cur[i] = cur[i].wrapping_add(prev[i]);
                 }
