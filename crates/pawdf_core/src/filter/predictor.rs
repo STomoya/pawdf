@@ -36,36 +36,67 @@ pub(crate) fn apply(data: Vec<u8>, params: &Dict) -> FilterResult {
     if predictor == 2 {
         tiff(data, row_len, colors as usize, bpc)
     } else {
-        Ok(png(&data, row_len, bpp))
+        Ok(png(data, row_len, bpp))
     }
 }
 
 /// PNG predictors: each row starts with its own filter-type byte, whatever `/Predictor`
 /// says. A trailing partial row is decoded as far as it goes.
-fn png(data: &[u8], row_len: usize, bpp: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    // No row is longer than the data, however large `/Columns` claims rows are.
-    let mut prev = vec![0u8; row_len.min(data.len())];
-    for chunk in data.chunks(row_len + 1) {
-        let (kind, row) = (chunk[0], &chunk[1..]);
-        let mut cur = row.to_vec();
-        for i in 0..cur.len() {
-            let left = if i >= bpp { cur[i - bpp] } else { 0 };
-            let up = prev[i];
-            let up_left = if i >= bpp { prev[i - bpp] } else { 0 };
-            let pred = match kind {
-                1 => left,
-                2 => up,
-                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
-                4 => paeth(left, up, up_left),
-                _ => 0,
-            };
-            cur[i] = cur[i].wrapping_add(pred);
+///
+/// Decodes in place: row `k` is read from `k * (row_len + 1)` and written to `k * row_len`,
+/// so writes never overtake unread input. One loop per filter type lets them vectorize.
+fn png(mut data: Vec<u8>, row_len: usize, bpp: usize) -> Vec<u8> {
+    let (mut read, mut write) = (0, 0);
+    while read < data.len() {
+        let kind = data[read];
+        let end = (read + 1 + row_len).min(data.len());
+        let n = end - read - 1;
+        data.copy_within(read + 1..end, write);
+        let (done, rest) = data.split_at_mut(write);
+        let cur = &mut rest[..n];
+        let prev = write.checked_sub(row_len).map(|p| &done[p..p + n]);
+        let lead = bpp.min(n);
+        // On the first row the previous row is all zero: Up is a no-op, Paeth reduces to Sub.
+        match (kind, prev) {
+            (1, _) | (4, None) => {
+                for i in bpp..n {
+                    cur[i] = cur[i].wrapping_add(cur[i - bpp]);
+                }
+            }
+            (2, Some(prev)) => {
+                for (c, p) in cur.iter_mut().zip(prev) {
+                    *c = c.wrapping_add(*p);
+                }
+            }
+            (3, None) => {
+                for i in bpp..n {
+                    cur[i] = cur[i].wrapping_add(cur[i - bpp] / 2);
+                }
+            }
+            (3, Some(prev)) => {
+                for i in 0..lead {
+                    cur[i] = cur[i].wrapping_add(prev[i] / 2);
+                }
+                for i in bpp..n {
+                    let avg = (u16::from(cur[i - bpp]) + u16::from(prev[i])) / 2;
+                    cur[i] = cur[i].wrapping_add(avg as u8);
+                }
+            }
+            (4, Some(prev)) => {
+                for i in 0..lead {
+                    cur[i] = cur[i].wrapping_add(prev[i]);
+                }
+                for i in bpp..n {
+                    cur[i] = cur[i].wrapping_add(paeth(cur[i - bpp], prev[i], prev[i - bpp]));
+                }
+            }
+            _ => {}
         }
-        out.extend_from_slice(&cur);
-        prev[..cur.len()].copy_from_slice(&cur);
+        read = end;
+        write += n;
     }
-    out
+    data.truncate(write);
+    data
 }
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
@@ -158,6 +189,76 @@ mod tests {
     fn png_partial_last_row() {
         let p = params(&[("Predictor", 12), ("Columns", 3)]);
         assert_eq!(ok(apply(vec![0, 1, 2, 3, 2, 1], &p)), vec![1, 2, 3, 2]);
+    }
+
+    #[test]
+    fn png_multibyte_pixels_every_filter() {
+        // 2 columns of 2-byte pixels; Sub, Up, Average, then a partial Paeth row.
+        let data = vec![1, 1, 2, 3, 4, 2, 1, 1, 1, 1, 3, 0, 0, 0, 0, 4, 0, 0, 0];
+        let p = params(&[("Predictor", 12), ("Columns", 2), ("Colors", 2)]);
+        assert_eq!(
+            ok(apply(data, &p)),
+            vec![1, 2, 4, 6, 2, 3, 5, 7, 1, 1, 3, 4, 1, 1, 3]
+        );
+    }
+
+    /// The predictor as first written, one byte at a time.
+    fn png_reference(data: &[u8], row_len: usize, bpp: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut prev = vec![0u8; row_len];
+        for chunk in data.chunks(row_len + 1) {
+            let (kind, row) = (chunk[0], &chunk[1..]);
+            let mut cur = row.to_vec();
+            for i in 0..cur.len() {
+                let left = if i >= bpp { cur[i - bpp] } else { 0 };
+                let up = prev[i];
+                let up_left = if i >= bpp { prev[i - bpp] } else { 0 };
+                let pred = match kind {
+                    1 => left,
+                    2 => up,
+                    3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+                    4 => paeth(left, up, up_left),
+                    _ => 0,
+                };
+                cur[i] = cur[i].wrapping_add(pred);
+            }
+            out.extend_from_slice(&cur);
+            prev[..cur.len()].copy_from_slice(&cur);
+        }
+        out
+    }
+
+    #[test]
+    fn png_matches_reference() {
+        let mut x = 0x2545_f491_u32;
+        for (row_len, bpp) in [(1, 1), (3, 1), (6, 3), (7, 4), (16, 8), (5, 8)] {
+            for len in [
+                1,
+                row_len,
+                row_len + 1,
+                4 * (row_len + 1) - 1,
+                9 * (row_len + 1),
+            ] {
+                let data: Vec<u8> = (0..len)
+                    .map(|i| {
+                        x ^= x << 13;
+                        x ^= x >> 17;
+                        x ^= x << 5;
+                        // Filter bytes cover every type plus an unknown one.
+                        if i % (row_len + 1) == 0 {
+                            (x % 6) as u8
+                        } else {
+                            x as u8
+                        }
+                    })
+                    .collect();
+                assert_eq!(
+                    png(data.clone(), row_len, bpp),
+                    png_reference(&data, row_len, bpp),
+                    "row_len={row_len} bpp={bpp} len={len}"
+                );
+            }
+        }
     }
 
     #[test]
