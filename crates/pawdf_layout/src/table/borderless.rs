@@ -40,12 +40,14 @@ impl Default for BorderlessParams {
 }
 
 /// The table laid out by the page's text alone, for tables drawn without ruling lines. Weaker
-/// than [`ruled`](super::ruled): without a `region` it reads any page with aligned words as a
-/// table, ordinary paragraphs included, so call it only when a table is expected.
+/// than [`ruled`](super::ruled): without a `region`, a page mixing a table with running text
+/// usually gets no table, and lists or aligned figure labels may read as one.
 ///
 /// Words come from [`pdfminer`]. Column boundaries are the lefts of groups of at least
 /// `min_words_vertical` words whose lefts, rights or centres line up, the group with most words
-/// winning where two overlap, plus the right of the rightmost group. Each group of at least
+/// winning where two overlap, plus the right of the rightmost group. Unlike pdfplumber, a
+/// boundary that words run across in more than one row in ten (at least one allowed) is dropped,
+/// as running text crosses every one while a table's gaps between columns stay clear. Each group of at least
 /// `min_words_horizontal` words sharing a top is a row, bounded by its top and bottom. Bands of
 /// this grid holding no glyph are then merged away, so the gaps between rows and the space
 /// between the text and a loose region don't become empty rows and columns; two neighbouring
@@ -53,7 +55,7 @@ impl Default for BorderlessParams {
 /// column.
 ///
 /// Without a region, the table spans the column groups and needs a row that overlaps them; a
-/// table of one cell is left out.
+/// table of one column is left out.
 /// With a `region`, the extent of a table, only words that overlap it count, the region is the
 /// table's box, and one table is always returned. Words that overlap the region are kept whole:
 /// each of their glyphs goes to the cell containing its centre after the centre is moved inside
@@ -101,9 +103,20 @@ pub fn borderless(
         },
     };
     let col_right = cols.iter().map(|c| c.x1).fold(f64::NEG_INFINITY, f64::max);
+    let inside: Vec<&Rect> = boxes.iter().filter(|b| overlaps(b, &extent)).collect();
+    let max_crossed = (rows.iter().filter(|r| overlaps(r, &extent)).count() / 10).max(1);
+    let crossed = |x: f64| {
+        inside
+            .iter()
+            .filter(|b| b.x0 + ALIGN_TOLERANCE < x && x < b.x1 - ALIGN_TOLERANCE)
+            .count()
+    };
     let xs = bounds(
         (extent.x0, extent.x1),
-        cols.iter().map(|c| c.x0).chain([col_right]),
+        cols.iter()
+            .map(|c| c.x0)
+            .chain([col_right])
+            .filter(|&x| crossed(x) <= max_crossed),
     );
     let ys = bounds(
         (extent.y0, extent.y1),
@@ -127,7 +140,7 @@ pub fn borderless(
     if ncols.saturating_mul(nrows) > MAX_CELLS {
         return none(vec![pdfminer::limit()]);
     }
-    if region.is_none() && ncols * nrows == 1 {
+    if region.is_none() && ncols == 1 {
         return none(Vec::new());
     }
     // Built directly rather than by `grid`, which would merge the equal bounds of a degenerate
