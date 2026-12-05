@@ -36,8 +36,8 @@ from pawdf._core import (
     StructTree,
     UnsupportedEncryptionError,
     Widget,
+    __version__,
 )
-from pawdf._version import __version__
 
 if TYPE_CHECKING:
     import os

@@ -2237,4 +2237,12 @@ mod _core {
         layout_tables_borderless, layout_tables_ruled, layout_tables_tagged,
         layout_text_in_regions,
     };
+
+    use pyo3::prelude::*;
+
+    /// Set from Rust: `importlib.metadata` takes most of `import pawdf`.
+    #[pymodule_init]
+    fn init(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add("__version__", env!("CARGO_PKG_VERSION"))
+    }
 }

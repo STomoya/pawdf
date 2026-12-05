@@ -50,13 +50,13 @@ impl Inner {
         let at = Location::Object(r);
         let mut diags = Diagnostics::new();
         let font = match self.file.resolve(r).as_dict() {
-            Some(dict) => load_font(&self.file, &self.shared, dict, at, &mut diags),
+            Some(dict) => Arc::new(load_font(&self.file, &self.shared, dict, at, &mut diags)),
             None => {
                 diags.push(DiagnosticKind::BadFont, at);
                 Font::fallback()
             }
         };
-        let entry = (Arc::new(font), diags.into_vec());
+        let entry = (font, diags.into_vec());
         fonts.insert(r, entry.clone());
         entry
     }

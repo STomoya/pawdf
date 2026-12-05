@@ -18,6 +18,7 @@ python-packages = ["pawdf"]
 python-source = "python"
 compatibility = "pypi"
 output = "dist"
+strip = true
 
 [tool.uv]
 cache-keys = [

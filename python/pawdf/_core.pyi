@@ -8,6 +8,8 @@ ImageKind: TypeAlias = Literal['samples', 'jpeg', 'jpx', 'jbig2', 'ccitt']
 FieldKind: TypeAlias = Literal[
     'text', 'checkbox', 'radio', 'push_button', 'combo_box', 'list_box', 'signature', 'unknown'
 ]
+__version__: str
+
 SpaceFamily: TypeAlias = Literal['cal_gray', 'cal_rgb', 'lab', 'separation', 'device_n', 'indexed', 'unknown']
 
 class PdfError(Exception):
