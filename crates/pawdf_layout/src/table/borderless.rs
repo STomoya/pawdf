@@ -103,13 +103,21 @@ pub fn borderless(
         },
     };
     let col_right = cols.iter().map(|c| c.x1).fold(f64::NEG_INFINITY, f64::max);
-    let inside: Vec<&Rect> = boxes.iter().filter(|b| overlaps(b, &extent)).collect();
     let max_crossed = (rows.iter().filter(|r| overlaps(r, &extent)).count() / 10).max(1);
+    let (mut starts, mut ends): (Vec<f64>, Vec<f64>) = boxes
+        .iter()
+        .filter(|b| overlaps(b, &extent))
+        .map(|b| (b.x0 + ALIGN_TOLERANCE, b.x1 - ALIGN_TOLERANCE))
+        .filter(|(s, e)| s < e)
+        .unzip();
+    starts.sort_by(f64::total_cmp);
+    ends.sort_by(f64::total_cmp);
+    // Sorted ends keep this logarithmic: a scan per boundary would bypass `MAX_WORK`. A word
+    // ending by `x` also starts before it, so the difference counts the words running across.
     let crossed = |x: f64| {
-        inside
-            .iter()
-            .filter(|b| b.x0 + ALIGN_TOLERANCE < x && x < b.x1 - ALIGN_TOLERANCE)
-            .count()
+        starts
+            .partition_point(|&s| s < x)
+            .saturating_sub(ends.partition_point(|&e| e <= x))
     };
     let xs = bounds(
         (extent.x0, extent.x1),
