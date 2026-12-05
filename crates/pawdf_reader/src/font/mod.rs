@@ -5,7 +5,7 @@ pub(crate) mod encoding;
 pub(crate) mod truetype;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use pawdf_core::{
     Diagnostic, DiagnosticKind, Diagnostics, Dict, File, Location, Object, Origin, Ref,
@@ -159,8 +159,14 @@ impl Font {
         }
     }
 
-    /// Helvetica with StandardEncoding, for text shown without a usable font.
-    pub fn fallback() -> Font {
+    /// Helvetica with StandardEncoding, for text shown without a usable font. Built once
+    /// per process: it is large, and only PDFs with a missing or bad font need it.
+    pub fn fallback() -> Arc<Font> {
+        static FALLBACK: OnceLock<Arc<Font>> = OnceLock::new();
+        Arc::clone(FALLBACK.get_or_init(|| Arc::new(Font::build_fallback())))
+    }
+
+    fn build_fallback() -> Font {
         let names = names_of(encoding_names(BaseEncoding::Standard));
         Font {
             info: FontInfo {
@@ -1002,6 +1008,7 @@ mod tests {
     #[test]
     fn fallback_is_helvetica() {
         let f = Font::fallback();
+        assert!(Arc::ptr_eq(&f, &Font::fallback()));
         assert_eq!(f.info.base_font, "Helvetica");
         assert_eq!(f.width(code(b'a')), 0.556);
         assert_eq!(f.unicode(code(b'a')).as_deref(), Some("a"));

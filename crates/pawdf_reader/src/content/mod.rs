@@ -140,7 +140,6 @@ pub(crate) struct Interp<'a> {
     pub in_text: bool,
     pub tm: Matrix,
     pub tlm: Matrix,
-    pub fallback: Arc<Font>,
     pub font_index: HashMap<FontKey, usize>,
     /// Fonts already used in this pass.
     pub pass_fonts: HashMap<FontKey, Arc<Font>>,
@@ -197,7 +196,6 @@ impl<'a> Interp<'a> {
             in_text: false,
             tm: Matrix::IDENTITY,
             tlm: Matrix::IDENTITY,
-            fallback: Arc::new(Font::fallback()),
             font_index: HashMap::new(),
             pass_fonts: HashMap::new(),
             unmapped_reported: HashSet::new(),

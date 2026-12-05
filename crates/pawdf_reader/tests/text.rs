@@ -283,6 +283,18 @@ fn font_diagnostics_do_not_depend_on_call_order() {
 }
 
 #[test]
+fn font_ref_to_non_dictionary_uses_fallback() {
+    let c = run(
+        b"BT /F1 10 Tf (a) Tj ET",
+        "<< /Font << /F1 5 0 R >> >>",
+        &[(5, b"42")],
+    );
+    assert_eq!(kinds(&c), [DiagnosticKind::BadFont]);
+    assert_eq!(c.fonts[0].base_font, "Helvetica");
+    assert_eq!(c.glyphs.len(), 1);
+}
+
+#[test]
 fn direct_font_loads_once_per_pass() {
     let c = run(
         b"BT /F1 10 Tf (a) Tj /F1 12 Tf (b) Tj /F1 14 Tf (c) Tj ET",

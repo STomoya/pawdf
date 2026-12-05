@@ -201,7 +201,7 @@ impl<'a> Interp<'a> {
             }
             _ => {
                 self.diags.push(DiagnosticKind::MissingResource, at);
-                (FontKey::Fallback, Arc::clone(&self.fallback))
+                (FontKey::Fallback, Font::fallback())
             }
         }
     }
@@ -225,7 +225,7 @@ impl<'a> Interp<'a> {
             Object::Ref(r) => (FontKey::Ref(*r), self.ref_font(*r)),
             _ => {
                 self.diags.push(DiagnosticKind::BadFont, at);
-                (FontKey::Fallback, Arc::clone(&self.fallback))
+                (FontKey::Fallback, Font::fallback())
             }
         };
         self.gs.text.font = Some(selected);
@@ -240,7 +240,7 @@ impl<'a> Interp<'a> {
                     self.no_font_reported = true;
                     self.diags.push(DiagnosticKind::MissingResource, at);
                 }
-                (FontKey::Fallback, Arc::clone(&self.fallback))
+                (FontKey::Fallback, Font::fallback())
             }
         };
         let index = match self.font_index.get(&key) {
