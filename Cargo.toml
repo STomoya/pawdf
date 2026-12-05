@@ -26,6 +26,10 @@ pawdf_core = { path = "crates/pawdf_core" }
 pawdf_reader = { path = "crates/pawdf_reader" }
 pawdf_layout = { path = "crates/pawdf_layout" }
 
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # Release with symbols, for timing and stack sampling (crates/pawdf_bench).
 [profile.profiling]
 inherits = "release"
