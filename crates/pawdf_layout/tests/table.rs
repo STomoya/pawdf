@@ -507,6 +507,36 @@ fn row_span_ends_after_its_rows() {
 }
 
 #[test]
+fn overlapping_spans_push_a_cell_past_both() {
+    // Row 2 sees b's span at column 2 opened before c's at columns 1 to 3, which covers it.
+    let got = run(
+        &abcd(),
+        vec![el(
+            "Table",
+            vec![
+                el("TR", vec![span(td(0), 2, 1), td(0), span(td(1), 3, 1)]),
+                el("TR", vec![span(td(2), 2, 3)]),
+                el("TR", vec![td(3), td(3)]),
+            ],
+        )],
+        None,
+    );
+    let g: Vec<_> = grid(&got[0]).into_iter().map(|c| (c.0, c.1)).collect();
+    assert_eq!(g, [(0, 0), (0, 1), (0, 2), (1, 1), (2, 0), (2, 4)]);
+}
+
+#[test]
+fn many_open_spans_push_each_cell_past_them_all() {
+    let n = 500;
+    let rows = (0..n)
+        .map(|_| el("TR", vec![span(td(0), u32::MAX, 1)]))
+        .collect();
+    let got = run(&abcd(), vec![el("Table", rows)], None);
+    let cols: Vec<usize> = got[0].cells.iter().map(|c| c.col).collect();
+    assert_eq!(cols, (0..n).collect::<Vec<_>>());
+}
+
+#[test]
 fn stream_generation_is_ignored() {
     let mut c = abcd();
     c.marked_contents.push(marked(
