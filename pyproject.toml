@@ -155,7 +155,7 @@ include = ["python"]
 # pypdfium2 and pdfminer.six are only installed with `uv run --group validation`.
 [[tool.ty.overrides]]
 include = ["python/validation/**"]
-rules = { unresolved-import = "ignore" }
+rules = { import-not-found = "ignore" }
 
 [tool.ty.terminal]
 output-format = "concise"
