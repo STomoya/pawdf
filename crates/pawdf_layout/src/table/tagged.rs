@@ -201,9 +201,8 @@ type Sequences = HashMap<(Option<u32>, u32), Vec<Range<usize>>>;
 /// no row has.
 fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Part> {
     let rows: Vec<&StructElement> = rows(table).collect();
-    // Cells spanning down from rows above: the row they end before, and their columns.
-    // ponytail: each column jump scans the open spans, O(cells × spans²) at worst; sweep them
-    // in column order if huge tagged tables get slow.
+    // Cells spanning down from rows above: the row they end before, and their columns, sorted
+    // by first column so each row sweeps them once as its cells move right.
     let mut spanning: Vec<(usize, Range<usize>)> = Vec::new();
     let mut cols = 0;
     let mut cells = Vec::new();
@@ -213,10 +212,12 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
     for (r, row) in rows.iter().enumerate() {
         spanning.retain(|(until, _)| *until > r);
         let mut col = 0;
+        let mut next = 0;
         let mut here = false;
         for cell in row_cells(row) {
-            while let Some((_, t)) = spanning.iter().find(|(_, t)| t.contains(&col)) {
-                col = t.end;
+            while let Some((_, t)) = spanning.get(next).filter(|(_, t)| t.start <= col) {
+                col = col.max(t.end);
+                next += 1;
             }
             let row_span = (cell.row_span as usize).clamp(1, rows.len() - r);
             let col_span = cell.col_span.max(1) as usize;
@@ -240,7 +241,10 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
             cols = cols.max(end);
             col = end;
         }
-        spanning.append(&mut opened);
+        if !opened.is_empty() {
+            spanning.append(&mut opened);
+            spanning.sort_by_key(|(_, t)| t.start);
+        }
         if here {
             cells.append(&mut in_row);
         }
