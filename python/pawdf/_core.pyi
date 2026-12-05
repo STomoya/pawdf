@@ -1002,19 +1002,20 @@ def layout_tables_borderless(
     """Infer the table laid out by a page's text alone, for tables drawn without ruling lines.
 
     Follows the "text" strategy of pdfplumber and its defaults, without matching its results
-    exactly. Weaker than ``layout_tables_ruled``: without a ``region`` it reads any page with
-    aligned words as a table, ordinary paragraphs included, so call it only when a table is
-    expected.
+    exactly. Weaker than ``layout_tables_ruled``: without a ``region``, a page mixing a table with
+    running text usually gets no table, and lists or aligned figure labels may read as one.
 
     Column boundaries are the lefts of groups of at least ``min_words_vertical`` words whose
-    lefts, rights or centres line up, plus the right of the rightmost group. Each group of at
+    lefts, rights or centres line up, plus the right of the rightmost group. Unlike pdfplumber, a
+    boundary that words run across in more than one row in ten (at least one allowed) is dropped,
+    as running text crosses every one while a table's gaps between columns stay clear. Each group of at
     least ``min_words_horizontal`` words sharing a top is a row, bounded by its top and bottom.
     Bands of this grid holding no glyph are merged away, so the gaps between rows and the space
     between the text and a loose region don't become empty rows and columns; neighbouring rows or
     columns meet halfway across the gap. Every cell spans one row and one column.
 
     Without a region, the table spans the column groups and needs a row that overlaps them; a
-    table of one cell is left out.
+    table of one column is left out.
     With a ``region``, the extent of a table in display space with corners in either order, only
     words that overlap it count, the region is the table's box, and one table is always returned.
     Words that overlap the region are kept whole.

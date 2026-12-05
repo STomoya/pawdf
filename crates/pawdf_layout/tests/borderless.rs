@@ -324,3 +324,49 @@ fn qualifying_row_outside_the_columns_makes_no_table() {
     };
     assert_eq!(find_with(&page(g), None, &align).tables, []);
 }
+
+/// Lines of running text justified between x = 10 and 290, so the last words line up on the
+/// right as a column would.
+fn paragraphs() -> Vec<Glyph> {
+    let lines = [
+        "lorem ipsum dolor sit amet",
+        "consectetur adipiscing elit",
+        "sed do eiusmod tempor",
+        "incididunt ut labore et",
+        "dolore magna aliqua ut enim",
+        "ad minim veniam quis",
+        "nostrud exercitation ullamco",
+    ];
+    let mut g = Vec::new();
+    for (row, line) in lines.iter().enumerate() {
+        let words: Vec<&str> = line.split(' ').collect();
+        let ink: usize = words.iter().map(|w| w.len()).sum();
+        let gap = (280. - 10. * ink as f64) / (words.len() - 1) as f64;
+        let mut x = 10.;
+        for w in words {
+            g.extend(word(w, x, 20. + 20. * row as f64));
+            x += 10. * w.len() as f64 + gap;
+        }
+    }
+    g
+}
+
+#[test]
+fn running_text_is_not_a_table() {
+    assert_eq!(tables(&page(paragraphs()), None), []);
+}
+
+#[test]
+fn boundary_crossed_by_one_spanning_row_is_kept() {
+    let mut g = Vec::new();
+    for y in [20., 60., 80.] {
+        for x in [20., 80., 140.] {
+            g.extend(word("ab", x, y));
+        }
+    }
+    g.extend(word("spanningrow", 45., 40.));
+    let [t] = &tables(&page(g), None)[..] else {
+        panic!("one table expected");
+    };
+    assert_eq!((t.rows, t.cols), (4, 3));
+}
