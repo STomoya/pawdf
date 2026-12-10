@@ -18,6 +18,7 @@
 | `oc`         | optional content, from marked content and annotations |
 | `names`      | named destinations, from link annotations        |
 | `layout`     | pdfminer layout analysis of one page's content   |
+| `pickle`     | postcard-decoded page geometry and `PageContent` (validated, then every layout and table route) and `StructTree` (then `table::tagged`), as the binding unpickles them |
 
 ```sh
 cargo +nightly fuzz run document -- -max_total_time=300

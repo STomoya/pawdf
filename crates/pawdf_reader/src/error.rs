@@ -12,6 +12,11 @@ pub enum ErrorKind {
         /// The number of pages.
         count: usize,
     },
+    /// Decoded data whose parts do not fit together, e.g. an index past the end of a list.
+    InvalidContent {
+        /// What was wrong.
+        reason: &'static str,
+    },
 }
 
 /// A reader error.
@@ -36,6 +41,7 @@ impl fmt::Display for Error {
             ErrorKind::PageOutOfRange { index, count } => {
                 write!(f, "page index {index} out of range ({count} pages)")
             }
+            ErrorKind::InvalidContent { reason } => write!(f, "invalid content: {reason}"),
         }
     }
 }
@@ -44,7 +50,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.kind {
             ErrorKind::Core(e) => Some(e),
-            ErrorKind::PageOutOfRange { .. } => None,
+            ErrorKind::PageOutOfRange { .. } | ErrorKind::InvalidContent { .. } => None,
         }
     }
 }

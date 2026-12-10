@@ -10,8 +10,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.13"
 pawdf_core = { path = "../crates/pawdf_core" }
-pawdf_reader = { path = "../crates/pawdf_reader" }
-pawdf_layout = { path = "../crates/pawdf_layout" }
+pawdf_reader = { path = "../crates/pawdf_reader", features = ["serde"] }
+pawdf_layout = { path = "../crates/pawdf_layout", features = ["serde"] }
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 
 # Keep this crate out of the main workspace; it builds only with nightly.
 [workspace]
@@ -110,6 +111,13 @@ bench = false
 [[bin]]
 name = "layout"
 path = "fuzz_targets/layout.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pickle"
+path = "fuzz_targets/pickle.rs"
 test = false
 doc = false
 bench = false

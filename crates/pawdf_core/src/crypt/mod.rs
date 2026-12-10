@@ -139,6 +139,7 @@ impl SecurityHandler {
 
 /// The method used to encrypt a file's strings and streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Method {
     /// Nothing is encrypted (`StmF` and `StrF` are `Identity`).
     Identity,
@@ -152,6 +153,7 @@ pub enum Method {
 
 /// The user access permissions `/P` (§7.6.4.2, Table 22). Reported, never enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Permissions(u32);
 
 impl Permissions {
@@ -207,6 +209,7 @@ impl Permissions {
 
 /// How an encrypted file was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Encryption {
     /// The standard security handler revision `/R` (2–6).
     pub revision: u8,

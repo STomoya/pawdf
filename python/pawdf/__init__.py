@@ -1,4 +1,10 @@
-"""Read PDF files: text with positions, vector paths, and images."""
+"""Read PDF files: text with positions, vector paths, and images.
+
+A ``Document`` can be shared across threads, and parsing and layout release the GIL, so threads
+are the recommended way to process pages in parallel. Result objects also pickle for use with
+process pools; ``Document`` and ``Page`` do not, so pass the file path to each worker. See the
+README's Concurrency section.
+"""
 
 from __future__ import annotations
 

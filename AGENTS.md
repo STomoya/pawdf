@@ -87,7 +87,7 @@ cargo +nightly fuzz run <target>
 - Every `pawdf_*` crate except `pawdf_pyo3` uses `#![forbid(unsafe_code)]`. In `pawdf_pyo3`, every `unsafe` block needs a `// SAFETY:` justification.
 - Errors are typed per-crate enums. Carry byte-offset context where a position exists.
 - Keep dependencies minimal. Ask before adding any new crate (Rust or Python). Already approved:
-  - Rust: `miniz_oxide`, `ttf-parser`, `pyo3`, and RustCrypto `md-5`, `sha2`, `aes`, `cbc`, `rc4`, plus `stringprep`.
+  - Rust: `miniz_oxide`, `ttf-parser`, `pyo3`, and RustCrypto `md-5`, `sha2`, `aes`, `cbc`, `rc4`, plus `stringprep`, plus `serde` and `postcard` 1.x (only behind the optional `serde` feature; `postcard` only in `pawdf_pyo3`, dev-dependencies and fuzz).
   - Python: the `validation` group (`pdfminer.six` pinned, `pypdfium2`). Validation only, never a runtime dependency.
 - Edition 2024, latest stable toolchain. No MSRV guarantee before 1.0.
 - Before 1.0, break APIs freely: no deprecation shims or back-compat code. Update callers instead.
