@@ -1,5 +1,58 @@
 # pawdf
 
+## Concurrency
+
+**Use threads.** One `Document` can be shared by any number of threads. Opening a file,
+`page.content()`, the layout functions and table detection release the GIL while they run, so
+pages are processed in parallel without leaving the process:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+import pawdf
+from pawdf import layout
+
+doc = pawdf.open('report.pdf')
+with ThreadPoolExecutor() as pool:
+    layouts = list(pool.map(lambda i: layout.pdfminer(doc[i]), range(len(doc))))
+```
+
+Building the Python objects you then read (glyph lists, words) holds the GIL, so the gain depends
+on how much Python-side work follows. On a 24-core machine, layout plus ruled-table detection over
+200 pages ran 3.5× faster with 4 threads and 5.4× with 8. When every word was also read in Python,
+the gain was about 2.7× at 4 threads and did not grow past that.
+
+**Processes are supported too.** Result objects (`PageContent`, `Layout`, `Tables`,
+`StructTree`, ...) pickle, so a worker can return them. `Document` and `Page` do not: pass the
+file path to the worker and open it there.
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+import pawdf
+from pawdf import layout
+
+
+def analyze(args):
+    path, index = args
+    page = pawdf.open(path)[index]
+    return layout.pdfminer(page), layout.tables_ruled(page)
+
+
+if __name__ == '__main__':
+    n = len(pawdf.open('report.pdf'))
+    with ProcessPoolExecutor() as pool:
+        for lay, tables in pool.map(analyze, [('report.pdf', i) for i in range(n)]):
+            print(len(lay.blocks), len(tables.tables))
+```
+
+A pickle only loads in the pawdf version that wrote it; pickles are for moving results between
+processes, not for storage. As with any pickle, only unpickle data you trust.
+
+Forking a process while other threads are using pawdf can deadlock the child, which may inherit a
+cache lock in its held state. Use the `spawn` or `forkserver` start method, or fork before
+starting threads.
+
 ## Third-party data
 
 `crates/pawdf_reader/data/` bundles data derived from these sources. Regenerate it with

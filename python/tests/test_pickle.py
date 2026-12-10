@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import pickle
 import threading
+from concurrent.futures import ProcessPoolExecutor
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import pytest
@@ -15,6 +17,7 @@ from tests.test_encryption import _r5_pdf
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 _SKIP = {'diagnostics'}
 T = TypeVar('T')
@@ -69,13 +72,20 @@ def _tagged_doc() -> pawdf.Document:
     return pawdf.Document(_pdf(content, FONT_RES, extra=tree, catalog_extra=b'/StructTreeRoot 6 0 R'))
 
 
-def _ruled_page() -> pawdf.Page:
+def _ruled_pdf() -> bytes:
     rules = b' '.join(
         [b'%d %d m %d %d l' % (10, y, 110, y) for y in (790, 770, 750)]
         + [b'%d %d m %d %d l' % (x, 790, x, 750) for x in (10, 60, 110)]
     )
     text = b'BT /F1 10 Tf 20 776 Td (ab) Tj 50 0 Td (cd) Tj -50 -20 Td (ef) Tj 50 0 Td (gh) Tj ET'
-    return pawdf.Document(_pdf(rules + b' S ' + text, FONT_RES))[0]
+    return _pdf(rules + b' S ' + text, FONT_RES)
+
+
+_RULED_PDF = _ruled_pdf()
+
+
+def _ruled_page() -> pawdf.Page:
+    return pawdf.Document(_RULED_PDF)[0]
 
 
 _SMASK = (
@@ -331,3 +341,21 @@ def test_corrupt_payloads() -> None:
     assert isinstance(extras[1], list)
     with pytest.raises(pickle.UnpicklingError):
         fn(name, payload, (extras[0], []))
+
+
+def _extract(path: str) -> tuple[layout.Layout, layout.Tables]:
+    page = pawdf.open(path)[0]
+    return layout.pdfminer(page), layout.tables_ruled(page)
+
+
+def test_process_pool_spawn(tmp_path: Path) -> None:
+    """Results return from a spawned worker that opened the file by path."""
+    path = tmp_path / 'ruled.pdf'
+    page = _ruled_page()
+    path.write_bytes(_RULED_PDF)
+    ctx = multiprocessing.get_context('spawn')
+    with ProcessPoolExecutor(2, mp_context=ctx) as pool:
+        lay, tables = pool.submit(_extract, str(path)).result()
+    assert lay.blocks[0].text == layout.pdfminer(page).blocks[0].text
+    assert isinstance(tables, layout.Tables)
+    assert len(tables.tables) == 1
