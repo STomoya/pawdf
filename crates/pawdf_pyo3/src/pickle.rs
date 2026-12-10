@@ -27,18 +27,19 @@ pub(crate) trait Pickle:
 
 pub(crate) fn reduce<T: Pickle>(obj: &T, py: Python<'_>) -> PyResult<Reduced> {
     let (payload, extras) = obj.state(py)?;
-    let mut bytes = Vec::with_capacity(HEADER.len() + 1 + payload.len());
-    bytes.extend_from_slice(HEADER.as_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&payload);
+    let head = HEADER.len() + 1;
+    // `new_with` returns `MemoryError` where `new` panics, and writes in place: payloads can
+    // hold whole images.
+    let bytes = PyBytes::new_with(py, head + payload.len(), |out| {
+        out[..HEADER.len()].copy_from_slice(HEADER.as_bytes());
+        out[HEADER.len()] = 0;
+        out[head..].copy_from_slice(&payload);
+        Ok(())
+    })?;
     let unpickle = py.import("pawdf._core")?.getattr("_unpickle")?.unbind();
     Ok((
         unpickle,
-        (
-            T::CLASS,
-            PyBytes::new(py, &bytes).unbind(),
-            PyTuple::new(py, extras)?.unbind(),
-        ),
+        (T::CLASS, bytes.unbind(), PyTuple::new(py, extras)?.unbind()),
     ))
 }
 
