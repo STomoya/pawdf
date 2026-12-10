@@ -17,6 +17,8 @@ info:
 # Use this to debug and make sure the .so actually exists there
 test:
 	cargo test --workspace
+	cargo test -p pawdf_core -p pawdf_reader -p pawdf_layout
+	cargo test -p pawdf_core -p pawdf_reader -p pawdf_layout --features pawdf_layout/serde
 
 # test with coverage. Excludes lib.rs files because they only include module exports.
 coverage:
@@ -27,3 +29,5 @@ format:
 
 clippy:
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy -p pawdf_core -p pawdf_reader -p pawdf_layout --all-targets -- -D warnings
+	cargo clippy -p pawdf_core -p pawdf_reader -p pawdf_layout --all-targets --features pawdf_layout/serde -- -D warnings

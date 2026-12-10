@@ -21,6 +21,7 @@ use crate::pdfminer::{self, Params, Selected};
 
 /// The tables found on one page.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Tables {
     /// Tables, in the order of the detection route.
     pub tables: Vec<Table>,
@@ -31,6 +32,7 @@ pub struct Tables {
 
 /// A table on one page.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Table {
     /// Union of its cells' boxes, in display space.
     pub bbox: Rect,
@@ -44,6 +46,7 @@ pub struct Table {
 
 /// One table cell.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Cell {
     /// 0-based row in the whole table; for a tagged table split across pages, the parts line up.
     pub row: usize,

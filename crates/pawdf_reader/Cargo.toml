@@ -7,3 +7,10 @@ edition.workspace = true
 pawdf_core = { workspace = true }
 miniz_oxide = { workspace = true }
 ttf-parser = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[features]
+serde = ["dep:serde", "pawdf_core/serde"]
+
+[dev-dependencies]
+postcard = { workspace = true }

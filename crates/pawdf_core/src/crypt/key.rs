@@ -10,6 +10,7 @@ use crate::text::encode_pdf_doc;
 
 /// Which password opened an encrypted file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PasswordKind {
     /// The user password (possibly the empty one).
     User,

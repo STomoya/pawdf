@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 /// An indirect object reference (`num gen R`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ref {
     /// Object number.
     pub num: u32,
