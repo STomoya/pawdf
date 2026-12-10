@@ -58,6 +58,7 @@ fn to_py_err(e: r::Error) -> PyErr {
             UnsupportedEncryptionError::new_err(c.to_string())
         }
         r::ErrorKind::PageOutOfRange { .. } => PyIndexError::new_err(e.to_string()),
+        r::ErrorKind::InvalidContent { .. } => PyValueError::new_err(e.to_string()),
         r::ErrorKind::Core(_) => PdfError::new_err(e.to_string()),
     }
 }

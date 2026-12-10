@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use pawdf_core::{Diagnostic, Ref};
 
+use crate::error::{Error, ErrorKind};
 use crate::geom::{Matrix, Point, Rect};
 
 /// What [`Page::content_with`](crate::Page::content_with) extracts.
@@ -40,6 +41,36 @@ pub struct PageContent {
     pub marked_contents: Vec<MarkedContent>,
     /// Recoveries made during this pass only.
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl PageContent {
+    /// Checks that its indices point inside its lists: each glyph's `font` below `fonts`, and
+    /// each marked-content range ordered and within the glyphs, the paths, and `images`.
+    ///
+    /// `images` and `fonts` are the lengths of the image and font lists that go with this
+    /// content, which a caller may hold apart from it; pass `self.images.len()` and
+    /// `self.fonts.len()` when it still holds them. Content from [`Page::content`](crate::Page::content)
+    /// always passes. For content decoded from elsewhere, check before use.
+    pub fn validate(&self, images: usize, fonts: usize) -> Result<(), Error> {
+        let fail = |reason| {
+            Err(Error {
+                kind: ErrorKind::InvalidContent { reason },
+            })
+        };
+        if self.glyphs.iter().any(|g| g.font >= fonts) {
+            return fail("glyph font index out of range");
+        }
+        let fits = |r: &Range<usize>, len: usize| r.start <= r.end && r.end <= len;
+        for m in &self.marked_contents {
+            if !fits(&m.glyphs, self.glyphs.len())
+                || !fits(&m.paths, self.paths.len())
+                || !fits(&m.images, images)
+            {
+                return fail("marked-content range out of range");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One marked-content sequence and the content it covers.
@@ -326,7 +357,8 @@ pub enum ColorSpace {
     Cmyk,
     /// A palette over `base`.
     Indexed {
-        /// The base color space.
+        /// The base color space; never `Indexed`.
+        #[cfg_attr(feature = "serde", serde(with = "crate::serde_space"))]
         base: Box<ColorSpace>,
         /// The highest valid index.
         hival: u8,
@@ -541,6 +573,14 @@ pub struct Widget {
 /// The logical structure of a tagged PDF (§14.7). `/ParentTree` is not read: the `/K` walk is
 /// authoritative.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        into = "crate::serde_tree::FlatTree",
+        try_from = "crate::serde_tree::FlatTree"
+    )
+)]
 pub struct StructTree {
     /// The children of `/StructTreeRoot`, in `/K` order.
     pub roots: Vec<Arc<StructElement>>,
