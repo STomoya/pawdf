@@ -11,3 +11,10 @@ rc4 = { workspace = true }
 aes = { workspace = true }
 cbc = { workspace = true }
 stringprep = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[features]
+serde = ["dep:serde"]
+
+[dev-dependencies]
+postcard = { workspace = true }

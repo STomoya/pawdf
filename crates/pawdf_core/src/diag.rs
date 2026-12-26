@@ -3,6 +3,7 @@ use crate::object::Ref;
 /// What kind of recovery happened.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DiagnosticKind {
     /// No `%PDF-` header in the first 1024 bytes.
     MissingHeader,
@@ -133,6 +134,7 @@ impl DiagnosticKind {
 
 /// Where a diagnostic happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Location {
     /// Byte offset in the file.
     File(u64),
@@ -149,6 +151,7 @@ pub enum Location {
 
 /// A recovery from malformed input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Diagnostic {
     /// What was recovered from.
     pub kind: DiagnosticKind,

@@ -13,6 +13,8 @@ use pawdf_layout as layout;
 use pawdf_reader as r;
 use r::{Diagnostic as CoreDiagnostic, Location};
 
+mod pickle;
+
 create_exception!(
     pawdf._core,
     PdfError,
@@ -58,6 +60,7 @@ fn to_py_err(e: r::Error) -> PyErr {
             UnsupportedEncryptionError::new_err(c.to_string())
         }
         r::ErrorKind::PageOutOfRange { .. } => PyIndexError::new_err(e.to_string()),
+        r::ErrorKind::InvalidContent { .. } => PyValueError::new_err(e.to_string()),
         r::ErrorKind::Core(_) => PdfError::new_err(e.to_string()),
     }
 }
@@ -117,6 +120,10 @@ struct Diagnostic(CoreDiagnostic);
 
 #[pymethods]
 impl Diagnostic {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn kind(&self) -> &'static str {
         self.0.kind.name()
@@ -165,6 +172,10 @@ struct Color(r::Color);
 
 #[pymethods]
 impl Color {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn family(&self) -> &'static str {
         match &self.0 {
@@ -213,6 +224,10 @@ struct FontInfo(r::FontInfo);
 
 #[pymethods]
 impl FontInfo {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn base_font(&self) -> &str {
         &self.0.base_font
@@ -333,6 +348,35 @@ impl<S, O> Lazy<S, O> {
             build(source.ok_or_else(|| PyRuntimeError::new_err("lost after an earlier error"))?)
         })
     }
+
+    /// Already built, as when unpickled with its object.
+    fn built(py: Python<'_>, built: O) -> Self {
+        let lazy = Lazy {
+            source: Mutex::new(None),
+            built: PyOnceLock::new(),
+        };
+        let _ = lazy.built.set(py, built);
+        lazy
+    }
+
+    /// `encode` applied to the source while it is still held, else the built object. A build in
+    /// progress on another thread is waited for, so one of the two is always there.
+    fn snapshot<E>(&self, py: Python<'_>, encode: impl FnOnce(&S) -> E) -> PyResult<Result<E, &O>> {
+        // `encode` runs under the lock, so it must not touch Python objects.
+        if let Some(source) = self
+            .source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            return Ok(Ok(encode(source)));
+        }
+        self.built
+            .get_or_try_init(py, || {
+                Err(PyRuntimeError::new_err("lost after an earlier error"))
+            })
+            .map(Err)
+    }
 }
 
 /// A child list built on first access, with its length known before.
@@ -365,6 +409,10 @@ struct Glyph(Shared<r::Glyph>);
 
 #[pymethods]
 impl Glyph {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn text(&self) -> &str {
         &self.0.text
@@ -461,6 +509,10 @@ struct Path(Shared<r::Path>);
 
 #[pymethods]
 impl Path {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn segments<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let items = self
@@ -584,6 +636,10 @@ impl SoftMask {
 
 #[pymethods]
 impl SoftMask {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn width(&self) -> u32 {
         self.mask.width
@@ -645,6 +701,10 @@ impl Image {
 
 #[pymethods]
 impl Image {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn name(&self) -> Option<&str> {
         self.image.name.as_deref()
@@ -800,6 +860,10 @@ fn range<'py>(py: Python<'py>, r: &std::ops::Range<usize>) -> PyResult<Bound<'py
 
 #[pymethods]
 impl MarkedContent {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn tag(&self) -> &str {
         &self.0.tag
@@ -867,6 +931,10 @@ fn list<T, W: pyo3::PyClass + Into<pyo3::PyClassInitializer<W>>>(
 
 #[pymethods]
 impl PageContent {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn glyphs(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         shared_list(py, &self.glyphs, &self.data, |c| &c.glyphs, Glyph)
@@ -921,6 +989,10 @@ fn opt_float(v: Option<f64>) -> String {
 
 #[pymethods]
 impl Destination {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn page(&self) -> usize {
         self.0.page
@@ -977,6 +1049,10 @@ fn outline_items(py: Python<'_>, items: Vec<r::OutlineItem>) -> PyResult<Py<PyLi
 
 #[pymethods]
 impl OutlineItem {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
             "OutlineItem(title={}, dest={}, children={})",
@@ -1001,6 +1077,10 @@ struct Outline {
 
 #[pymethods]
 impl Outline {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "Outline(items={}, diagnostics={})",
@@ -1032,6 +1112,10 @@ fn opt_usize(v: Option<usize>) -> String {
 
 #[pymethods]
 impl StructElement {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn role(&self) -> &str {
         &self.element.role
@@ -1118,6 +1202,10 @@ struct MarkedContentRef(r::MarkedContentRef);
 
 #[pymethods]
 impl MarkedContentRef {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn page(&self) -> Option<usize> {
         self.0.page
@@ -1151,6 +1239,10 @@ struct ObjectRef(r::ObjectRef);
 
 #[pymethods]
 impl ObjectRef {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn object(&self) -> (u32, u16) {
         (self.0.object.num, self.0.object.generation)
@@ -1187,6 +1279,10 @@ struct StructTree {
 
 #[pymethods]
 impl StructTree {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn roots(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         cached_list(py, &self.roots, || {
@@ -1218,6 +1314,10 @@ type Quad = (Point2, Point2, Point2, Point2);
 
 #[pymethods]
 impl Annotation {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn subtype(&self) -> &str {
         &self.0.subtype
@@ -1295,6 +1395,10 @@ struct Annotations {
 
 #[pymethods]
 impl Annotations {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "Annotations(items={}, diagnostics={})",
@@ -1310,6 +1414,10 @@ struct Widget(r::Widget);
 
 #[pymethods]
 impl Widget {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn page(&self) -> Option<usize> {
         self.0.page
@@ -1332,6 +1440,10 @@ struct FormField(r::FormField);
 
 #[pymethods]
 impl FormField {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn name(&self) -> &str {
         &self.0.name
@@ -1392,6 +1504,10 @@ struct FormFields {
 
 #[pymethods]
 impl FormFields {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         format!(
             "FormFields(items={}, diagnostics={})",
@@ -1421,6 +1537,10 @@ struct Word {
 
 #[pymethods]
 impl Word {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     fn __repr__(&self) -> String {
         format!("Word(text={:?}, bbox={:?})", self.text, self.bbox)
     }
@@ -1442,6 +1562,10 @@ struct Line {
 
 #[pymethods]
 impl Line {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn words(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         self.words.get(py, word)
@@ -1466,6 +1590,10 @@ struct Block {
 
 #[pymethods]
 impl Block {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn lines(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         self.lines.get(py, line)
@@ -1489,6 +1617,10 @@ struct Layout {
 
 #[pymethods]
 impl Layout {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn blocks(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         self.blocks.get(py, block)
@@ -1550,7 +1682,7 @@ fn layout_result(py: Python<'_>, read: &[Py<Diagnostic>], l: layout::Layout) -> 
 }
 
 /// What layout analysis needs from a page besides its content.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Geometry {
     index: usize,
     media_box: r::Rect,
@@ -1707,6 +1839,10 @@ struct Table {
 
 #[pymethods]
 impl Table {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn cells(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         self.cells.get(py, cell)
@@ -1740,6 +1876,10 @@ struct Cell {
 
 #[pymethods]
 impl Cell {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn layout(&self, py: Python<'_>) -> PyResult<Py<Layout>> {
         let built = self
@@ -1770,6 +1910,10 @@ struct Tables {
 
 #[pymethods]
 impl Tables {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn tables(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         self.tables.get(py, table)
@@ -1962,6 +2106,10 @@ struct Page(r::Page);
 
 #[pymethods]
 impl Page {
+    fn __reduce__(&self) -> PyResult<()> {
+        Err(pickle::refuse("Page"))
+    }
+
     #[getter]
     fn index(&self) -> usize {
         self.0.index()
@@ -2035,6 +2183,10 @@ struct Permissions(r::Permissions);
 
 #[pymethods]
 impl Permissions {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn bits(&self) -> u32 {
         self.0.bits()
@@ -2091,6 +2243,10 @@ struct Encryption(r::Encryption);
 
 #[pymethods]
 impl Encryption {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<pickle::Reduced> {
+        pickle::reduce(self, py)
+    }
+
     #[getter]
     fn revision(&self) -> u8 {
         self.0.revision
@@ -2141,6 +2297,10 @@ struct Document(r::Document);
 
 #[pymethods]
 impl Document {
+    fn __reduce__(&self) -> PyResult<()> {
+        Err(pickle::refuse("Document"))
+    }
+
     #[new]
     #[pyo3(signature = (data, password=None))]
     fn new(py: Python<'_>, data: Vec<u8>, password: Option<String>) -> PyResult<Self> {
@@ -2237,6 +2397,9 @@ mod _core {
         layout_tables_borderless, layout_tables_ruled, layout_tables_tagged,
         layout_text_in_regions,
     };
+
+    #[pymodule_export]
+    use super::pickle::_unpickle;
 
     use pyo3::prelude::*;
 

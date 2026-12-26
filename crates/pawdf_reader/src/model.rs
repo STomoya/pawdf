@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use pawdf_core::{Diagnostic, Ref};
 
+use crate::error::{Error, ErrorKind};
 use crate::geom::{Matrix, Point, Rect};
 
 /// What [`Page::content_with`](crate::Page::content_with) extracts.
@@ -24,6 +25,7 @@ impl Default for ContentOptions {
 
 /// Everything extracted from one page, in content-stream order.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PageContent {
     /// One entry per character code shown.
     pub glyphs: Vec<Glyph>,
@@ -41,8 +43,39 @@ pub struct PageContent {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+impl PageContent {
+    /// Checks that its indices point inside its lists: each glyph's `font` below `fonts`, and
+    /// each marked-content range ordered and within the glyphs, the paths, and `images`.
+    ///
+    /// `images` and `fonts` are the lengths of the image and font lists that go with this
+    /// content, which a caller may hold apart from it; pass `self.images.len()` and
+    /// `self.fonts.len()` when it still holds them. Content from [`Page::content`](crate::Page::content)
+    /// always passes. For content decoded from elsewhere, check before use.
+    pub fn validate(&self, images: usize, fonts: usize) -> Result<(), Error> {
+        let fail = |reason| {
+            Err(Error {
+                kind: ErrorKind::InvalidContent { reason },
+            })
+        };
+        if self.glyphs.iter().any(|g| g.font >= fonts) {
+            return fail("glyph font index out of range");
+        }
+        let fits = |r: &Range<usize>, len: usize| r.start <= r.end && r.end <= len;
+        for m in &self.marked_contents {
+            if !fits(&m.glyphs, self.glyphs.len())
+                || !fits(&m.paths, self.paths.len())
+                || !fits(&m.images, images)
+            {
+                return fail("marked-content range out of range");
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One marked-content sequence and the content it covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MarkedContent {
     /// The tag operand of `BMC`/`BDC`, e.g. `Span`, `P`, `Artifact`. Empty when malformed,
     /// and, like the other strings (left `None`), once the page's marked-content text exceeds
@@ -72,6 +105,7 @@ pub struct MarkedContent {
 
 /// One shown character code.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Glyph {
     /// Unicode text; several characters for a ligature, U+FFFD when unmappable.
     pub text: String,
@@ -114,6 +148,7 @@ pub struct Glyph {
 
 /// Writing mode (§9.7.4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum WritingMode {
     /// Left to right.
     Horizontal,
@@ -123,6 +158,7 @@ pub enum WritingMode {
 
 /// Text rendering mode `Tr` 0..=7 (§9.3.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RenderMode {
     /// 0.
     Fill,
@@ -144,6 +180,7 @@ pub enum RenderMode {
 
 /// A font as seen from one page.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FontInfo {
     /// `/BaseFont`, including any subset tag.
     pub base_font: String,
@@ -157,6 +194,7 @@ pub struct FontInfo {
 
 /// Font dictionary `/Subtype`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FontKind {
     /// `Type1`.
     Type1,
@@ -172,6 +210,7 @@ pub enum FontKind {
 
 /// A painted path.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Path {
     /// Segments in user space.
     pub segments: Vec<Segment>,
@@ -204,6 +243,7 @@ pub struct Path {
 
 /// A path segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Segment {
     /// Start a subpath.
     MoveTo(Point),
@@ -217,6 +257,7 @@ pub enum Segment {
 
 /// Fill rule (§8.5.3.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FillRule {
     /// Nonzero winding number.
     NonZero,
@@ -226,6 +267,7 @@ pub enum FillRule {
 
 /// A color in its own color space; no conversion is done.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Color {
     /// DeviceGray, or ICCBased with one component.
     Gray(f32),
@@ -246,6 +288,7 @@ pub enum Color {
 
 /// Color space families other than the device spaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ColorSpaceFamily {
     /// `CalGray`.
     CalGray,
@@ -265,6 +308,7 @@ pub enum ColorSpaceFamily {
 
 /// A placed image.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Image {
     /// XObject resource name; `None` for inline images.
     pub name: Option<String>,
@@ -303,6 +347,7 @@ pub struct Image {
 
 /// An image color space.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ColorSpace {
     /// One component.
     Gray,
@@ -312,7 +357,8 @@ pub enum ColorSpace {
     Cmyk,
     /// A palette over `base`.
     Indexed {
-        /// The base color space.
+        /// The base color space; never `Indexed`.
+        #[cfg_attr(feature = "serde", serde(with = "crate::serde_space"))]
         base: Box<ColorSpace>,
         /// The highest valid index.
         hival: u8,
@@ -330,6 +376,7 @@ pub enum ColorSpace {
 
 /// Image bytes after the non-codec filters.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ImageData {
     /// Decoded samples, packed per row as in the PDF.
     Samples(Vec<u8>),
@@ -355,6 +402,7 @@ pub enum ImageData {
 
 /// `CCITTFaxDecode` parameters (§7.4.6, Table 11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CcittParams {
     /// `/K`.
     pub k: i32,
@@ -374,6 +422,7 @@ pub struct CcittParams {
 
 /// A soft mask image (`/SMask`), always DeviceGray.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SoftMask {
     /// Width in samples.
     pub width: u32,
@@ -410,6 +459,7 @@ pub struct OutlineItem {
 
 /// A position in this document (§12.3.2).
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Destination {
     /// 0-based page index.
     pub page: usize,
@@ -430,6 +480,7 @@ pub struct Annotations {
 
 /// One annotation. Its appearance is not read.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Annotation {
     /// `/Subtype`, e.g. `Link`, `Text`, `Highlight`, `Widget`; empty when missing.
     pub subtype: String,
@@ -467,6 +518,7 @@ pub struct FormFields {
 
 /// One terminal form field. Its appearance is not read.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormField {
     /// The fully qualified name (§12.7.4.2): the partial names `/T` of the field and its
     /// ancestors joined with `.`, skipping levels without one. Empty when no level has one.
@@ -488,6 +540,7 @@ pub struct FormField {
 
 /// A form field type (§12.7.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FieldKind {
     /// `/Tx`.
     Text,
@@ -509,6 +562,7 @@ pub enum FieldKind {
 
 /// One widget annotation of a form field.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Widget {
     /// 0-based page index from `/Annots`, else the widget's `/P`; `None` when neither resolves.
     pub page: Option<usize>,
@@ -519,6 +573,14 @@ pub struct Widget {
 /// The logical structure of a tagged PDF (§14.7). `/ParentTree` is not read: the `/K` walk is
 /// authoritative.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        into = "crate::serde_tree::FlatTree",
+        try_from = "crate::serde_tree::FlatTree"
+    )
+)]
 pub struct StructTree {
     /// The children of `/StructTreeRoot`, in `/K` order.
     pub roots: Vec<Arc<StructElement>>,
@@ -570,6 +632,7 @@ pub enum StructKid {
 
 /// A marked-content sequence of a structure element (§14.7.5.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MarkedContentRef {
     /// 0-based page index the content is on: its own `/Pg`, else its element's, else (reported)
     /// the nearest ancestor's.
@@ -584,6 +647,7 @@ pub struct MarkedContentRef {
 
 /// A PDF object of a structure element (§14.7.5.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ObjectRef {
     /// `/Obj`: the object, e.g. an annotation or an image XObject.
     pub object: Ref,

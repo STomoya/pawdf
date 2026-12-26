@@ -5,3 +5,10 @@ edition.workspace = true
 
 [dependencies]
 pawdf_reader = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[features]
+serde = ["dep:serde", "pawdf_reader/serde"]
+
+[dev-dependencies]
+postcard = { workspace = true }

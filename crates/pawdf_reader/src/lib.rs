@@ -17,6 +17,10 @@ mod model;
 mod oc;
 mod outline;
 mod ranges;
+#[cfg(feature = "serde")]
+mod serde_space;
+#[cfg(feature = "serde")]
+mod serde_tree;
 mod structure;
 #[cfg(test)]
 mod testutil;

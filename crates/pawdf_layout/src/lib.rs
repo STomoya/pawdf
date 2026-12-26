@@ -15,6 +15,7 @@ use pawdf_reader::{Diagnostic, Rect};
 
 /// The blocks of one page, in reading order.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Layout {
     /// Text blocks in reading order.
     pub blocks: Vec<Block>,
@@ -24,6 +25,7 @@ pub struct Layout {
 
 /// A group of neighbouring lines.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Block {
     /// Union of its lines' boxes, in the algorithm's page space.
     pub bbox: Rect,
@@ -37,6 +39,7 @@ pub struct Block {
 
 /// One line of text.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Line {
     /// Union of its glyphs' boxes, in the algorithm's page space.
     pub bbox: Rect,
@@ -53,6 +56,7 @@ pub struct Line {
 
 /// A run of glyphs between spaces.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Word {
     /// Union of its glyphs' boxes, in the algorithm's page space.
     pub bbox: Rect,
@@ -64,6 +68,7 @@ pub struct Word {
 
 /// Direction of a line or block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Orientation {
     /// Left to right.
     Horizontal,

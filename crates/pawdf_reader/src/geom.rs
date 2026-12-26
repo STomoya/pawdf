@@ -2,6 +2,7 @@
 
 /// A point.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Point {
     /// Horizontal coordinate.
     pub x: f64,
@@ -11,6 +12,7 @@ pub struct Point {
 
 /// An axis-aligned rectangle with `x0 <= x1` and `y0 <= y1`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rect {
     /// Left.
     pub x0: f64,
@@ -78,6 +80,7 @@ fn max(a: f64, b: f64) -> f64 {
 
 /// An affine matrix `[a b c d e f]`, applied to row vectors: `(x, y) ↦ (a·x + c·y + e, b·x + d·y + f)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Matrix {
     /// Row 1, column 1.
     pub a: f64,
@@ -147,6 +150,7 @@ impl Matrix {
 
 /// Page rotation, clockwise when displayed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Rotation {
     /// None.
     R0,
