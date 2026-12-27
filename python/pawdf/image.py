@@ -26,6 +26,8 @@ __all__ = ['to_pil']
 # The reader sizes samples without a color space as one component.
 _COMPONENTS = {None: 1, 'gray': 1, 'cal_gray': 1, 'indexed': 1, 'rgb': 3, 'cal_rgb': 3, 'cmyk': 4}
 _MODES = {1: 'L', 3: 'RGB', 4: 'CMYK'}
+# A JPEG 2000 file can hold a palette, and opacity with it.
+_OWN_PALETTE = ('P', 'PA')
 
 
 def to_pil(image: Image) -> PILImage.Image:
@@ -48,7 +50,8 @@ def to_pil(image: Image) -> PILImage.Image:
 
     Raises:
         ValueError: The image or its soft mask is CCITT or JBIG2 data, or its color space is one
-            that Pillow cannot show, such as Lab, Separation or DeviceN.
+            that Pillow cannot show, such as Lab, Separation or DeviceN, or a filter pawdf does not
+            know left the data undecoded.
         OSError: The JPEG or JPEG 2000 data is broken.
         PIL.Image.DecompressionBombError: The image is over Pillow's size limit.
     """
@@ -58,8 +61,8 @@ def to_pil(image: Image) -> PILImage.Image:
             msg = f'unsupported color space: {name}'
             raise ValueError(msg)
     out = _open(image, _COMPONENTS[space])
-    if indexed and out.mode == 'L':
-        out = _palette(out, image, indexed)
+    if indexed and out.mode in {'L', *_OWN_PALETTE}:
+        out = _palette(out.getchannel(0), image, indexed)
     else:
         out = _decoded(out, image)
     if image.image_mask:
@@ -99,6 +102,9 @@ def _loaded(image: PILImage.Image) -> PILImage.Image:
 
 
 def _samples(image: Image | SoftMask, components: int) -> PILImage.Image:
+    if not image.bpc:  # Only when an unknown filter left the data undecoded.
+        msg = 'unsupported bits per component: 0'
+        raise ValueError(msg)
     size = image.width, image.height
     limit = PILImage.MAX_IMAGE_PIXELS
     if limit is not None and size[0] * size[1] > 2 * limit:
@@ -115,6 +121,8 @@ def _samples(image: Image | SoftMask, components: int) -> PILImage.Image:
 
 
 def _decoded(out: PILImage.Image, image: Image | SoftMask) -> PILImage.Image:
+    if out.mode in _OWN_PALETTE:
+        out = out.convert('RGB')
     bands = len(out.getbands())
     pairs = _decode_pairs(image, bands) or [(0.0, 1.0)] * bands
     return out.point([v for lo, hi in pairs for v in _table(image, lo * 255, hi * 255, 255)])

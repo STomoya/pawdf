@@ -31,12 +31,14 @@ def _image(  # noqa: PLR0917
     data: bytes,
     size: tuple[int, int],
     space: bytes | None = GRAY,
-    bpc: int = 8,
+    bpc: int | None = 8,
     extra: bytes = b'',
     mask: bytes | None = None,
 ) -> pawdf.Image:
     """The image read back from a PDF that draws it; `mask` is a whole soft mask object."""
-    entries = b'/Width %d /Height %d /BitsPerComponent %d ' % (*size, bpc)
+    entries = b'/Width %d /Height %d ' % size
+    if bpc:
+        entries += b'/BitsPerComponent %d ' % bpc
     if space:
         entries += b'/ColorSpace ' + space + b' '
     if mask:
@@ -204,6 +206,34 @@ def test_jpx_opacity_is_ignored(space: bytes | None) -> None:
     assert (image.mode, image.getpixel((3, 3))) == ('RGB', (200, 100, 50))
 
 
+def _box(kind: bytes, data: bytes) -> bytes:
+    return (8 + len(data)).to_bytes(4, 'big') + kind + data
+
+
+@pytest.mark.parametrize(('mode', 'sample'), [('L', 1), ('LA', (1, 0))])
+@pytest.mark.parametrize(
+    ('space', 'result'),
+    [
+        (None, ('RGB', (4, 5, 6))),
+        (RGB, ('RGB', (4, 5, 6))),
+        (b'[/Indexed /DeviceRGB 1 <0A0B0C 141516>]', ('P', (20, 21, 22))),
+    ],
+)
+def test_jpx_with_a_palette(
+    mode: str, sample: int | tuple[int, int], space: bytes | None, result: tuple[str, object]
+) -> None:
+    """A palette in the file gives RGB, without its opacity, unless the PDF has its own."""
+    data = _file(Image.new(mode, (16, 16), sample), 'JPEG2000')
+    colr = data.index(b'colr') + 7
+    data = data[:colr] + (16).to_bytes(4, 'big') + data[colr + 4 :]  # sRGB, as the palette's colors are
+    start = data.index(b'jp2h') - 4
+    end = start + int.from_bytes(data[start : start + 4], 'big')
+    palette = _box(b'pclr', b'\x00\x02\x03\x07\x07\x07' + bytes(range(1, 7)))
+    data = data[:start] + _box(b'jp2h', data[start + 8 : end] + palette) + data[end:]
+    image = to_pil(_image(data, (16, 16), space, extra=b'/Filter /JPXDecode'))
+    assert (image.mode, image.convert('RGB').getpixel((3, 3))) == result
+
+
 def test_jpx_decode() -> None:
     """``/Decode`` applies to JPEG 2000 data in a declared space, to a stencil and to a soft mask."""
     jpx = b'/Filter /JPXDecode /Decode [1 0] '
@@ -231,6 +261,13 @@ def test_unsupported(space: bytes, extra: bytes, name: str) -> None:
     """What cannot be shown faithfully is refused by name."""
     with pytest.raises(ValueError, match=name):
         to_pil(_image(bytes(8), (1, 1), space, extra=extra))
+
+
+def test_undecoded_samples() -> None:
+    """Data behind an unknown filter has no known depth when the dictionary gives none."""
+    image = _image(bytes(4), (2, 2), extra=b'/Filter [/Unknown /JPXDecode]', bpc=None)
+    with pytest.raises(ValueError, match='bits per component: 0'):
+        to_pil(image)
 
 
 def test_short_data_is_padded() -> None:
