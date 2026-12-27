@@ -1,31 +1,8 @@
-use pawdf_export::{Cell, Node, Table, html, markdown};
+mod common;
+
+use common::{cell, h, p, table};
+use pawdf_export::{Cell, Node, html, markdown};
 use pawdf_reader::Rect;
-
-fn p(text: &str) -> Node {
-    Node::Paragraph { text: text.into() }
-}
-
-fn h(level: u8, text: &str) -> Node {
-    Node::Heading {
-        level,
-        text: text.into(),
-    }
-}
-
-fn cell(row: usize, col: usize, text: &str) -> Cell {
-    Cell {
-        row,
-        col,
-        row_span: 1,
-        col_span: 1,
-        header: false,
-        text: text.into(),
-    }
-}
-
-fn table(rows: usize, cols: usize, cells: Vec<Cell>) -> Node {
-    Node::Table(Table { rows, cols, cells })
-}
 
 #[test]
 fn html_blocks_are_escaped_one_per_line() {
