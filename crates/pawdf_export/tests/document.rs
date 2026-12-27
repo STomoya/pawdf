@@ -347,11 +347,11 @@ fn lone_heading_on_a_page_joins_its_number() {
 
 #[test]
 fn unnumbered_bold_heading_is_not_below_a_regular_one_of_its_size() {
-    let regular = [t(14, 50, 650, "1 Alpha"), tb(14, 50, 550, "Notes")];
-    let want = [(1, "1 Alpha"), (1, "Notes")];
+    let regular = [t(14, 50, 650, "1.1 Alpha"), tb(14, 50, 550, "Notes")];
+    let want = [(2, "1.1 Alpha"), (1, "Notes")];
     assert_eq!(levels(&headed(&[&regular])), at(&want));
-    let bold = [tb(14, 50, 650, "1 Alpha"), t(14, 50, 550, "Notes")];
-    let want = [(1, "1 Alpha"), (2, "Notes")];
+    let bold = [tb(14, 50, 650, "1.1 Alpha"), t(14, 50, 550, "Notes")];
+    let want = [(2, "1.1 Alpha"), (3, "Notes")];
     assert_eq!(levels(&headed(&[&bold])), at(&want));
 }
 
@@ -364,5 +364,91 @@ fn large_bold_titles_side_by_side_keep_their_look() {
         t(18, 50, 550, "Regular"),
     ];
     let want = [(1, "One"), (1, "Two"), (1, "Three"), (2, "Regular")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn numbers_without_a_scheme_do_not_set_levels() {
+    let chapter = |s| t(18, 50, 650, s);
+    let section = |s| t(14, 50, 550, s);
+    let step = |y, s| tb(10, 50, y, s);
+    let first = [
+        chapter("Setup"),
+        section("Paper"),
+        step(450, "1. Open the lid"),
+        step(350, "2. Add paper"),
+    ];
+    let steps = [
+        (1, "Setup"),
+        (2, "Paper"),
+        (3, "1. Open the lid"),
+        (3, "2. Add paper"),
+    ];
+    // One procedure, then one that starts again.
+    let doc = headed(&[&first, &[chapter("Care")]]);
+    assert_eq!(levels(&doc), at(&[&steps[..], &[(1, "Care")]].concat()));
+    let doc = headed(&[&first, &[step(450, "1. Wipe it")]]);
+    assert_eq!(
+        levels(&doc),
+        at(&[&steps[..], &[(3, "1. Wipe it")]].concat())
+    );
+
+    let doc = headed(&[&first[..3], &[]]);
+    assert_eq!(levels(&doc), at(&steps[..3]));
+
+    let radio = [
+        chapter("Setup"),
+        section("Radio"),
+        step(450, "2.4 GHz band"),
+    ];
+    let want = [(1, "Setup"), (2, "Radio"), (3, "2.4 GHz band")];
+    assert_eq!(levels(&headed(&[&radio, &[]])), at(&want));
+    let again = [step(450, "2.4 GHz band")];
+    let want = [&want[..], &want[2..]].concat();
+    assert_eq!(levels(&headed(&[&radio, &again])), at(&want));
+
+    let numbered = [chapter("1 Setup"), step(450, "1. Open the lid")];
+    let want = [(1, "1 Setup"), (2, "1. Open the lid")];
+    assert_eq!(levels(&headed(&[&numbered, &[]])), at(&want));
+}
+
+#[test]
+fn rising_section_numbers_set_levels() {
+    let first = [
+        t(30, 50, 650, "Cover"),
+        t(18, 50, 550, "Subtitle"),
+        t(14, 50, 450, "1 Alpha"),
+    ];
+    let second = [t(14, 50, 650, "3 Beta"), t(14, 50, 450, "A. Gamma")];
+    let want = [
+        (1, "Cover"),
+        (1, "Subtitle"),
+        (1, "1 Alpha"),
+        (1, "3 Beta"),
+        (1, "A. Gamma"),
+    ];
+    assert_eq!(levels(&headed(&[&first, &second])), at(&want));
+}
+
+#[test]
+fn steps_do_not_hide_the_section_numbers() {
+    let first = [
+        t(30, 50, 650, "Cover"),
+        t(14, 50, 550, "3.1 Alpha"),
+        tb(10, 50, 450, "1. Open the lid"),
+    ];
+    let second = [t(14, 50, 650, "3.2 Beta"), tb(10, 50, 450, "1. Shut it")];
+    let out = levels(&headed(&[&first, &second]));
+    let sections: Vec<_> = out.iter().filter(|(_, s)| s.starts_with('3')).collect();
+    assert_eq!(
+        sections,
+        [&(2, "3.1 Alpha".into()), &(2, "3.2 Beta".into())]
+    );
+}
+
+#[test]
+fn one_page_trusts_its_only_section_number() {
+    let lines = [t(14, 50, 650, "3.1 Alpha"), tb(10, 50, 450, "Notes")];
+    let want = [(2, "3.1 Alpha"), (3, "Notes")];
     assert_eq!(levels(&headed(&[&lines])), at(&want));
 }

@@ -161,8 +161,10 @@ impl Body {
 /// Which text is a heading, from the text used across a set of pages.
 pub(crate) struct Headings {
     body: Body,
-    /// The level of each look: from the section numbers of headings set like it, or in a document
-    /// without any, its rank.
+    /// Whether section numbers give the levels.
+    numbered: bool,
+    /// The level of each look: from the section numbers of headings set like it, or without those,
+    /// its rank.
     levels: BTreeMap<Look, usize>,
 }
 
@@ -175,20 +177,32 @@ impl Headings {
                 size: body(drafts),
                 bold: 2 * drafts.iter().map(|d| d.bold).sum::<usize>() <= all,
             },
+            numbered: false,
             levels: BTreeMap::new(),
         };
         for d in drafts.iter_mut().filter(|d| !d.tagged) {
             d.items = join_numbers(std::mem::take(&mut d.items), new.body);
             clear_column_titles(&mut d.items, new.body);
         }
-        let mut looks = BTreeSet::new();
+        let items = drafts.iter().flat_map(|d| &d.items);
+        let headings = items.filter_map(|i| new.heading(&i.kind));
+        let headings: Vec<_> = headings
+            .map(|(s, look)| (section_number(s), look))
+            .collect();
+        if !is_scheme(&headings, drafts.len() == 1) {
+            let looks: BTreeSet<Look> = headings.into_iter().map(|(_, look)| look).collect();
+            new.levels = looks.into_iter().rev().zip(1..).collect();
+            return new;
+        }
+        new.numbered = true;
         let mut depths: BTreeMap<Look, BTreeMap<usize, usize>> = BTreeMap::new();
-        for item in drafts.iter().flat_map(|d| &d.items) {
-            if let Some((text, look)) = new.heading(&item.kind) {
-                looks.insert(look);
-                if let Some(depth) = section_depth(text) {
-                    *depths.entry(look).or_default().entry(depth).or_default() += 1;
-                }
+        for (number, look) in headings {
+            if let Some(number) = number {
+                *depths
+                    .entry(look)
+                    .or_default()
+                    .entry(number.len())
+                    .or_default() += 1;
             }
         }
         let common = depths.iter().filter_map(|(look, depths)| {
@@ -196,15 +210,13 @@ impl Headings {
             most.map(|(depth, _)| (*look, *depth))
         });
         new.levels = common.collect();
-        if new.levels.is_empty() {
-            new.levels = looks.into_iter().rev().zip(1..).collect();
-        }
         new
     }
 
     pub(crate) fn level(&self, kind: &Kind) -> Option<u8> {
         let (text, look) = self.heading(kind)?;
-        let level = section_depth(text).or_else(|| self.levels.get(&look).copied());
+        let depth = section_depth(text).filter(|_| self.numbered);
+        let level = depth.or_else(|| self.levels.get(&look).copied());
         let level = level.unwrap_or_else(|| {
             let larger = self.levels.iter().filter(|(l, _)| **l > look);
             larger.map(|(_, level)| *level).max().unwrap_or(0) + 1
@@ -228,6 +240,30 @@ impl Headings {
         let is_heading = *lines <= HEADING_LINES && stands_out && has_word(text);
         is_heading.then_some((text.as_str(), (*size, *bold)))
     }
+}
+
+/// Whether the numbers that headings start with are those of sections, and not of steps or
+/// measures (`2.4 GHz`).
+fn is_scheme(headings: &[(Option<Vec<u32>>, Look)], one_page: bool) -> bool {
+    let mut sections: BTreeMap<u32, BTreeSet<&[u32]>> = BTreeMap::new();
+    for number in headings.iter().filter_map(|(n, _)| n.as_deref()) {
+        if let [first, _, ..] = number {
+            sections.entry(*first).or_default().insert(number);
+        }
+    }
+    // The other sections can be on other pages.
+    let enough = if one_page { 1 } else { 2 };
+    if sections.values().any(|s| s.len() >= enough) {
+        return true;
+    }
+    // Steps start again, or have the titles of later sections after them.
+    let numbered = headings.iter().filter(|(n, _)| n.is_some());
+    let top = numbered.clone().map(|(_, look)| look).max();
+    let numbers: Vec<_> = numbered.map(|(n, _)| n).collect();
+    let mut rest = headings.iter().skip_while(|(n, _)| n.is_none());
+    numbers.len() > 1
+        && numbers.is_sorted_by(|a, b| a < b)
+        && rest.all(|(_, look)| Some(look) <= top)
 }
 
 fn has_word(text: &str) -> bool {
@@ -311,30 +347,40 @@ fn lower_at(name: &str, at: usize) -> bool {
     rest.starts_with(|c: char| c.is_lowercase())
 }
 
-/// How many parts a section number has: `3.2.1`, `4.`, `A.1` or `A.`.
+/// How many parts a section number has.
 fn number_depth(s: &str) -> Option<usize> {
+    number_parts(s).map(|parts| parts.len())
+}
+
+/// The parts of a section number: `3.2.1`, `4.`, `A.1` or `A.`. Letters come after digits.
+fn number_parts(s: &str) -> Option<Vec<u32>> {
     if s.len() > NUMBER_LENGTH {
         return None;
     }
     let bare = s.strip_suffix('.').unwrap_or(s);
-    let mut depth = 0;
+    let mut parts = Vec::new();
     for part in bare.split('.') {
-        // A longer one is a year.
-        let digits = (1..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
-        let letter = depth == 0 && part.len() == 1 && part.bytes().all(|b| b.is_ascii_uppercase());
-        if !digits && !letter {
-            return None;
-        }
-        depth += 1;
+        parts.push(match part.as_bytes() {
+            [letter @ b'A'..=b'Z'] if parts.is_empty() => 1000 + u32::from(*letter),
+            // A longer one is a year.
+            [_] | [_, _] | [_, _, _] if part.bytes().all(|b| b.is_ascii_digit()) => {
+                part.parse().ok()?
+            }
+            _ => return None,
+        });
     }
     // A letter alone is a word.
-    (s.contains('.') || s.starts_with(|c: char| c.is_ascii_digit())).then_some(depth)
+    (s.contains('.') || s.starts_with(|c: char| c.is_ascii_digit())).then_some(parts)
 }
 
-/// The depth of the section number that `text` starts with.
 fn section_depth(text: &str) -> Option<usize> {
+    section_number(text).map(|parts| parts.len())
+}
+
+/// The section number that `text` starts with.
+fn section_number(text: &str) -> Option<Vec<u32>> {
     let (number, title) = text.trim_start().split_once(char::is_whitespace)?;
-    number_depth(number).filter(|_| !title.trim().is_empty())
+    number_parts(number).filter(|_| !title.trim().is_empty())
 }
 
 /// An item that stands out from the body text.
