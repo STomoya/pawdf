@@ -19,6 +19,11 @@ const HEADING_SCALE: f64 = 1.2;
 /// Fewer letters and digits than this are a drop cap or a stray symbol, not a heading.
 const HEADING_CHARS: usize = 2;
 
+/// An image with fewer samples than this on a side is decoration.
+const IMAGE_SAMPLES: u32 = 16;
+/// An image covering less of the page than this is decoration.
+const IMAGE_AREA: f64 = 0.01;
+
 /// Characters shown at each font size, in half points.
 pub(crate) type Sizes = BTreeMap<u32, usize>;
 
@@ -158,6 +163,80 @@ pub(crate) fn text_items(
     Ok(items.collect())
 }
 
+/// A cell's text on one line.
+pub(crate) fn cell_text(layout: &Layout) -> String {
+    let lines = layout.blocks.iter().flat_map(|b| &b.lines);
+    join_lines(lines.map(|l| l.text.as_str()))
+}
+
+fn area(r: &Rect) -> f64 {
+    (r.x1 - r.x0) * (r.y1 - r.y0)
+}
+
+/// The visible part of image `i` in display space; `None` when nothing of it shows.
+pub(crate) fn image_box(content: &PageContent, i: usize, page: &Page) -> Option<Rect> {
+    let image = content.images.get(i).filter(|i| !i.hidden)?;
+    let clipped = image.clip.map_or(image.bbox, |c| c.intersect(&image.bbox));
+    let shown = page.crop_box().intersect(&clipped);
+    let bbox = page.display_matrix().transform_rect(shown);
+    (finite(&bbox) && area(&bbox) > 0.).then_some(bbox)
+}
+
+/// The images not `taken` by a tagged figure, without decoration.
+pub(crate) fn loose_images(content: &PageContent, page: &Page, taken: &[bool]) -> Vec<Item> {
+    let least = IMAGE_AREA * area(&page.crop_box());
+    let images = content.images.iter().enumerate();
+    images
+        .filter(|(i, _)| !taken.get(*i).is_some_and(|t| *t))
+        .filter(|(_, m)| m.width.min(m.height) >= IMAGE_SAMPLES)
+        .filter_map(|(i, _)| {
+            let bbox = image_box(content, i, page).filter(|b| area(b) >= least)?;
+            Some(Item {
+                bbox: Some(bbox),
+                kind: Kind::Node(Node::Image {
+                    index: Some(i),
+                    bbox,
+                    alt: None,
+                }),
+            })
+        })
+        .collect()
+}
+
+/// Puts each new item where a reader of its column would meet it.
+pub(crate) fn insert(items: &mut Vec<Item>, new: Vec<Item>) {
+    let mut boxes: Vec<_> = items.iter().map(|i| i.bbox).collect();
+    for item in new {
+        let at = item.bbox.map_or(items.len(), |b| position(&boxes, &b));
+        boxes.insert(at, item.bbox);
+        items.insert(at, item);
+    }
+}
+
+/// Where `item` goes among boxes in reading order: next to the vertically nearest one that
+/// shares its column.
+fn position(boxes: &[Option<Rect>], item: &Rect) -> usize {
+    let middle = |r: &Rect| (r.y0 + r.y1) / 2.;
+    let after = |b: &Rect| middle(b) <= middle(item);
+    let gap = |b: &Rect| (item.y0 - b.y1).max(b.y0 - item.y1).max(0.);
+    let boxes = || {
+        boxes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| Some((i, b.as_ref()?)))
+    };
+    let nearest = boxes()
+        .filter(|(_, b)| b.x0 < item.x1 && item.x0 < b.x1)
+        .min_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b)));
+    match nearest {
+        Some((i, b)) => i + usize::from(after(b)),
+        None => boxes()
+            .filter(|(_, b)| after(b))
+            .last()
+            .map_or(0, |(i, _)| i + 1),
+    }
+}
+
 /// Which text is a heading, from the sizes used across a set of pages.
 pub(crate) struct Headings {
     /// The size of most characters.
@@ -216,5 +295,37 @@ impl Draft {
             removed: Vec::new(),
             diagnostics: self.diagnostics,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
+        Rect { x0, y0, x1, y1 }
+    }
+
+    #[test]
+    fn items_are_placed_by_their_column() {
+        let page = [
+            rect(50., 50., 550., 80.),
+            rect(50., 120., 290., 300.),
+            rect(50., 320., 290., 400.),
+            rect(310., 250., 550., 300.),
+            rect(310., 320., 550., 400.),
+            rect(50., 750., 550., 760.),
+        ]
+        .map(Some);
+        for (item, want) in [
+            (rect(310., 120., 550., 240.), 3),
+            (rect(50., 410., 290., 600.), 3),
+            (rect(560., 330., 590., 340.), 4),
+            (rect(50., 0., 550., 40.), 0),
+        ] {
+            assert_eq!(position(&page, &item), want, "{item:?}");
+        }
+        assert_eq!(position(&[], &page[0].unwrap()), 0);
+        assert_eq!(position(&[None, None], &page[0].unwrap()), 0);
     }
 }

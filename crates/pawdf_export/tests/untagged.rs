@@ -1,8 +1,8 @@
 mod common;
 
-use common::{h, p, t};
+use common::{cell, h, p, t, table};
 use pawdf_export::{Error, Node, Options, PageExport, html, markdown};
-use pawdf_reader::DiagnosticKind;
+use pawdf_reader::{DiagnosticKind, Rect};
 
 fn export(content: &str) -> PageExport {
     common::export(&common::doc(&[content], "", &[]), 0)
@@ -95,4 +95,103 @@ fn bad_params_are_an_error() {
     let doc = common::doc(&[""], "", &[]);
     let out = pawdf_export::page(&doc.page(0).unwrap(), &options);
     assert!(matches!(out, Err(Error::Layout(_))));
+}
+
+/// Rules at x = 50, 150, 250 and y = 400, 420, 440.
+const GRID: &str = "50 400 m 250 400 l S 50 420 m 250 420 l S 50 440 m 250 440 l S \
+                    50 400 m 50 440 l S 150 400 m 150 440 l S 250 400 m 250 440 l S ";
+
+/// `/Im1` or `/Im2` over a box.
+fn draw(name: &str, x: u32, y: u32, w: u32, h: u32) -> String {
+    format!("q {w} 0 0 {h} {x} {y} cm /{name} Do Q ")
+}
+
+fn images(e: &PageExport) -> Vec<(Option<usize>, Rect)> {
+    let image = |n: &Node| match n {
+        Node::Image { index, bbox, .. } => Some((*index, *bbox)),
+        _ => None,
+    };
+    e.nodes.iter().filter_map(image).collect()
+}
+
+#[test]
+fn ruled_table_replaces_its_text() {
+    let c = [
+        GRID,
+        &t(10, 50, 460, "Above"),
+        &t(10, 55, 425, "a"),
+        &t(10, 155, 425, "b"),
+        &t(10, 55, 405, "c"),
+        &t(10, 155, 405, "d"),
+        &t(10, 50, 370, "Below"),
+    ]
+    .concat();
+    let cells = vec![
+        cell(0, 0, "a"),
+        cell(0, 1, "b"),
+        cell(1, 0, "c"),
+        cell(1, 1, "d"),
+    ];
+    assert_eq!(
+        export(&c).nodes,
+        [p("Above"), table(2, 2, cells), p("Below")]
+    );
+}
+
+#[test]
+fn frames_and_empty_grids_are_not_tables() {
+    assert_eq!(export(GRID).nodes, []);
+    let frame = "50 400 200 20 re S 50 420 200 20 re S ";
+    let c = [frame, &t(10, 55, 425, "Note"), &t(10, 55, 405, "text")].concat();
+    let out = html(&export(&c).nodes);
+    assert!(!out.contains("<table>"), "{out}");
+    assert!(out.contains("Note") && out.contains("text"), "{out}");
+}
+
+#[test]
+fn image_sits_between_paragraphs() {
+    let c = [
+        t(10, 50, 700, "Before"),
+        draw("Im1", 50, 500, 200, 100),
+        t(10, 50, 450, "After"),
+    ]
+    .concat();
+    let image = Node::Image {
+        index: Some(0),
+        bbox: Rect {
+            x0: 50.,
+            y0: 200.,
+            x1: 250.,
+            y1: 300.,
+        },
+        alt: None,
+    };
+    assert_eq!(export(&c).nodes, [p("Before"), image, p("After")]);
+}
+
+#[test]
+fn clipped_image_box_is_its_visible_part() {
+    let c = format!("50 500 100 100 re W n {}", draw("Im1", 50, 500, 200, 100));
+    let want = Rect {
+        x0: 50.,
+        y0: 200.,
+        x1: 150.,
+        y1: 300.,
+    };
+    assert_eq!(images(&export(&c)), [(Some(0), want)]);
+}
+
+#[test]
+fn decoration_is_skipped() {
+    let c = [
+        draw("Im2", 50, 500, 200, 100),
+        draw("Im1", 50, 500, 10, 10),
+        "q 0 0 40 40 re W n ".into(),
+        draw("Im1", 50, 500, 200, 100),
+        "Q ".into(),
+        draw("Im1", 50, 500, 200, 100),
+    ]
+    .concat();
+    let found = images(&export(&c));
+    assert_eq!(found.iter().map(|i| i.0).collect::<Vec<_>>(), [Some(3)]);
 }
