@@ -1,4 +1,12 @@
-"""Images as Pillow images. Needs Pillow, which ``pip install pawdf[image]`` adds."""
+"""Images as Pillow images. Needs Pillow, which ``pip install pawdf[image]`` adds.
+
+``to_pil`` converts an image the PDF stores. A figure drawn with lines and text has none; crop it
+from a rendered page instead, for example with pypdfium2 and the ``data-bbox`` of the HTML export::
+
+    scale = 2
+    picture = pypdfium2.PdfDocument(path)[number].render(scale=scale).to_pil()
+    figure = picture.crop([round(v * scale) for v in bbox])
+"""
 
 from __future__ import annotations
 
