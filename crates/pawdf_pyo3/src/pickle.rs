@@ -10,6 +10,7 @@ use pyo3::types::{PyBytes, PyList, PyTuple, PyType};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::export::ExportPage;
 use super::*;
 
 const HEADER: &str = concat!("pawdf ", env!("CARGO_PKG_VERSION"));
@@ -500,6 +501,25 @@ impl Pickle for Cell {
     }
 }
 
+impl Pickle for ExportPage {
+    const CLASS: &'static str = "ExportPage";
+    const EXTRAS: usize = 1;
+    fn state(&self, py: Python<'_>) -> PyResult<(Vec<u8>, Vec<Py<PyAny>>)> {
+        Ok((
+            encode(&(&self.text, &self.removed))?,
+            vec![self.diagnostics.clone_ref(py).into_any()],
+        ))
+    }
+    fn restore(py: Python<'_>, payload: &[u8], x: &Extras<'_>) -> PyResult<Self> {
+        let (text, removed) = decode(py, Self::CLASS, payload)?;
+        Ok(ExportPage {
+            text,
+            removed,
+            diagnostics: x.list(0)?,
+        })
+    }
+}
+
 /// Rebuilds an object pickled by [`reduce`]. Private: only pickle calls it.
 #[pyfunction]
 pub(crate) fn _unpickle(
@@ -576,6 +596,7 @@ pub(crate) fn _unpickle(
         Table,
         Cell,
         Tables,
+        ExportPage,
         Permissions,
         Encryption,
     );

@@ -19,6 +19,7 @@
 | `names`      | named destinations, from link annotations        |
 | `layout`     | pdfminer layout analysis of one page's content   |
 | `pickle`     | postcard-decoded page geometry and `PageContent` (validated, then every layout and table route) and `StructTree` (then `table::tagged`), as the binding unpickles them |
+| `export`     | whole-document export, from a PDF or from a structure tree over fixed content, then both writers |
 
 ```sh
 cargo +nightly fuzz run document -- -max_total_time=300

@@ -239,11 +239,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pawdf_export"
+version = "0.1.0"
+dependencies = [
+ "pawdf_layout",
+ "pawdf_reader",
+]
+
+[[package]]
 name = "pawdf_fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "pawdf_core",
+ "pawdf_export",
  "pawdf_layout",
  "pawdf_reader",
  "postcard",

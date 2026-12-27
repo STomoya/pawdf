@@ -11,5 +11,6 @@ crate-type = ["cdylib", "rlib"]
 pyo3 = { workspace = true }
 pawdf_reader = { workspace = true, features = ["serde"] }
 pawdf_layout = { workspace = true, features = ["serde"] }
+pawdf_export = { workspace = true }
 serde = { workspace = true }
 postcard = { workspace = true }

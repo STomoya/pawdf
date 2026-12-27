@@ -1,0 +1,297 @@
+mod common;
+
+use common::{cell, h, p, t, table};
+use pawdf_export::{Error, Node, Options, PageExport, html, markdown};
+use pawdf_reader::{DiagnosticKind, Rect};
+
+fn export(content: &str) -> PageExport {
+    common::export(&common::doc(&[content], "", &[]), 0)
+}
+
+fn headings(e: &PageExport) -> Vec<&Node> {
+    let heading = |n: &&Node| matches!(n, Node::Heading { .. });
+    e.nodes.iter().filter(heading).collect()
+}
+
+/// Lines of 10 pt text from `(x, y)` down.
+fn body(x: u32, y: u32, lines: u32) -> String {
+    let line = |i| t(10, x, y - 12 * i, "plain body text that goes on");
+    (0..lines).map(line).collect()
+}
+
+#[test]
+fn headings_by_size() {
+    let c = [
+        t(24, 50, 740, "Big Title"),
+        t(18, 50, 690, "Section"),
+        t(10, 50, 650, "Body text one"),
+        t(10, 50, 638, "contin-"),
+        t(10, 50, 626, "ues here with more words."),
+    ]
+    .concat();
+    let out = export(&c);
+    let text = "Body text one continues here with more words.";
+    assert_eq!(out.nodes, [h(1, "Big Title"), h(2, "Section"), p(text)]);
+    assert_eq!(
+        html(&out.nodes),
+        format!("<h1>Big Title</h1>\n<h2>Section</h2>\n<p>{text}</p>")
+    );
+    assert_eq!(
+        markdown(&out.nodes),
+        format!("# Big Title\n\n## Section\n\n{text}")
+    );
+}
+
+#[test]
+fn drop_cap_is_not_a_heading() {
+    let out = export(&[t(40, 50, 680, "T"), body(90, 700, 3)].concat());
+    assert!(headings(&out).is_empty(), "{out:?}");
+    assert!(html(&out.nodes).contains('T'));
+}
+
+#[test]
+fn four_large_lines_are_a_paragraph() {
+    let large: String = (0..4).map(|i| t(18, 50, 700 - 20 * i, "large")).collect();
+    let out = export(&[large, body(50, 500, 6)].concat());
+    assert_eq!(out.nodes[0], p("large large large large"));
+    assert!(headings(&out).is_empty());
+}
+
+#[test]
+fn scaled_text_uses_its_real_size() {
+    let title = "BT /F1 1 Tf 24 0 0 24 50 740 Tm (Big Title) Tj ET ";
+    let out = export(&[title, &body(50, 650, 3)].concat());
+    assert_eq!(out.nodes[0], h(1, "Big Title"));
+}
+
+#[test]
+fn span_actual_text_replaces_glyphs() {
+    let show = |s: &str| {
+        format!(
+            "BT /F1 10 Tf 50 700 Td (an ) Tj /Span << /ActualText ({s}) >> BDC (XYZ) Tj EMC ( day) Tj ET"
+        )
+    };
+    assert_eq!(export(&show("office")).nodes, [p("an office day")]);
+    assert_eq!(export(&show("")).nodes, [p("an day")]);
+}
+
+#[test]
+fn blank_page_is_empty() {
+    let out = export("");
+    assert_eq!((out.nodes.len(), out.diagnostics.len()), (0, 0));
+    assert_eq!((html(&out.nodes), markdown(&out.nodes)), Default::default());
+}
+
+#[test]
+fn reading_diagnostics_pass_through() {
+    let out = export("Q");
+    assert_eq!(out.diagnostics[0].kind, DiagnosticKind::UnbalancedRestore);
+}
+
+#[test]
+fn bad_params_are_an_error() {
+    let mut options = Options::default();
+    options.params.char_margin = f64::NAN;
+    let doc = common::doc(&[""], "", &[]);
+    let out = pawdf_export::page(&doc.page(0).unwrap(), &options);
+    assert!(matches!(out, Err(Error::Layout(_))));
+}
+
+/// Rules at x = 50, 150, 250 and y = 400, 420, 440.
+const GRID: &str = "50 400 m 250 400 l S 50 420 m 250 420 l S 50 440 m 250 440 l S \
+                    50 400 m 50 440 l S 150 400 m 150 440 l S 250 400 m 250 440 l S ";
+
+/// `/Im1` or `/Im2` over a box.
+fn draw(name: &str, x: u32, y: u32, w: u32, h: u32) -> String {
+    format!("q {w} 0 0 {h} {x} {y} cm /{name} Do Q ")
+}
+
+fn images(e: &PageExport) -> Vec<(Option<usize>, Rect)> {
+    let image = |n: &Node| match n {
+        Node::Image { index, bbox, .. } => Some((*index, *bbox)),
+        _ => None,
+    };
+    e.nodes.iter().filter_map(image).collect()
+}
+
+#[test]
+fn ruled_table_replaces_its_text() {
+    let c = [
+        GRID,
+        &t(10, 50, 460, "Above"),
+        &t(10, 55, 425, "a"),
+        &t(10, 155, 425, "b"),
+        &t(10, 55, 405, "c"),
+        &t(10, 155, 405, "d"),
+        &t(10, 50, 370, "Below"),
+    ]
+    .concat();
+    let cells = vec![
+        cell(0, 0, "a"),
+        cell(0, 1, "b"),
+        cell(1, 0, "c"),
+        cell(1, 1, "d"),
+    ];
+    assert_eq!(
+        export(&c).nodes,
+        [p("Above"), table(2, 2, cells), p("Below")]
+    );
+}
+
+#[test]
+fn frames_and_empty_grids_are_not_tables() {
+    assert_eq!(export(GRID).nodes, []);
+    let frame = "50 400 200 20 re S 50 420 200 20 re S ";
+    let c = [frame, &t(10, 55, 425, "Note"), &t(10, 55, 405, "text")].concat();
+    let out = html(&export(&c).nodes);
+    assert!(!out.contains("<table>"), "{out}");
+    assert!(out.contains("Note") && out.contains("text"), "{out}");
+}
+
+#[test]
+fn image_sits_between_paragraphs() {
+    let c = [
+        t(10, 50, 700, "Before"),
+        draw("Im1", 50, 500, 200, 100),
+        t(10, 50, 450, "After"),
+    ]
+    .concat();
+    let image = Node::Image {
+        index: Some(0),
+        bbox: Rect {
+            x0: 50.,
+            y0: 200.,
+            x1: 250.,
+            y1: 300.,
+        },
+        alt: None,
+    };
+    assert_eq!(export(&c).nodes, [p("Before"), image, p("After")]);
+}
+
+#[test]
+fn clipped_image_box_is_its_visible_part() {
+    let c = format!("50 500 100 100 re W n {}", draw("Im1", 50, 500, 200, 100));
+    let want = Rect {
+        x0: 50.,
+        y0: 200.,
+        x1: 150.,
+        y1: 300.,
+    };
+    assert_eq!(images(&export(&c)), [(Some(0), want)]);
+}
+
+#[test]
+fn decoration_is_skipped() {
+    let c = [
+        draw("Im2", 50, 500, 200, 100),
+        draw("Im1", 50, 500, 10, 10),
+        "q 0 0 40 40 re W n ".into(),
+        draw("Im1", 50, 500, 200, 100),
+        "Q ".into(),
+        draw("Im1", 50, 500, 200, 100),
+    ]
+    .concat();
+    let found = images(&export(&c));
+    assert_eq!(found.iter().map(|i| i.0).collect::<Vec<_>>(), [Some(3)]);
+}
+
+#[test]
+fn turned_text_is_read_upright_and_is_no_heading() {
+    let stamp = |matrix: &str| format!("BT /F1 1 Tf {matrix} Tm (side stamp text) Tj ET ");
+    for matrix in [
+        "0 20 -20 0 30 300",
+        "0 -20 20 0 30 700",
+        "-20 0 0 -20 500 300",
+    ] {
+        let out = export(&[stamp(matrix), body(90, 700, 3)].concat());
+        assert!(out.nodes.contains(&p("side stamp text")), "{out:?}");
+        assert_eq!(out.nodes.len(), 2, "{out:?}");
+    }
+}
+
+#[test]
+fn grid_of_turned_text_is_not_a_table() {
+    let word = |x, y| format!("BT /F1 1 Tf 0 6 -6 0 {x} {y} Tm (word) Tj ET ");
+    let c = [GRID, &word(100, 402), &word(200, 422), &body(50, 700, 2)].concat();
+    let out = html(&export(&c).nodes);
+    assert!(!out.contains("<table>"), "{out}");
+    assert_eq!(out.matches("word").count(), 2, "{out}");
+}
+
+#[test]
+fn heading_tight_above_its_paragraph_is_split_off() {
+    let c = [t(14, 50, 700, "Section title"), body(50, 687, 3)].concat();
+    let out = export(&c);
+    assert_eq!(out.nodes[0], h(1, "Section title"));
+    assert_eq!(out.nodes.len(), 2, "{out:?}");
+}
+
+/// Shows `s` going up the page from `(x, y)`.
+fn up(size: u32, x: u32, y: u32, s: &str) -> String {
+    format!("BT /F1 1 Tf 0 {size} -{size} 0 {x} {y} Tm ({s}) Tj ET ")
+}
+
+#[test]
+fn sideways_page_keeps_its_reading_order() {
+    let long = "a second line that is much longer";
+    let c = [
+        up(10, 100, 50, "first"),
+        up(10, 300, 50, long),
+        up(10, 500, 50, "third"),
+    ];
+    let want = [p("first"), p(long), p("third")];
+    assert_eq!(export(&c.concat()).nodes, want);
+}
+
+#[test]
+fn text_upright_on_a_rotated_page_is_not_turned() {
+    let c = [
+        up(24, 100, 50, "Big Title"),
+        up(10, 200, 50, "a line of plain body text"),
+    ]
+    .concat();
+    let out = common::export(&common::rotated(90, &[&c], "", &[]), 0);
+    assert_eq!(
+        out.nodes,
+        [h(1, "Big Title"), p("a line of plain body text")]
+    );
+}
+
+#[test]
+fn turned_table_header_is_read_upright() {
+    let c = [
+        &GRID.replace("440", "480"),
+        &up(8, 70, 425, "turned"),
+        &t(10, 155, 425, "other header"),
+        &t(10, 55, 405, "left cell"),
+        &t(10, 155, 405, "right cell"),
+    ];
+    let c: String = c.map(String::as_str).concat();
+    let [Node::Table(t)] = &export(&c).nodes[..] else {
+        panic!("{:?}", export(&c));
+    };
+    assert_eq!(t.cells[0].text, "turned");
+}
+
+#[test]
+fn slanted_text_is_whole_and_is_no_heading() {
+    let slanted = |size: f64, angle: f64, x: u32, y: u32, s: &str| {
+        let (b, a) = angle.to_radians().sin_cos();
+        let (a, b) = (size * a, size * b);
+        format!(
+            "BT /F1 1 Tf {a:.4} {b:.4} {:.4} {a:.4} {x} {y} Tm ({s}) Tj ET ",
+            -b
+        )
+    };
+    for angle in [30., 45., 60., -45.] {
+        let out = export(&[slanted(60., angle, 100, 400, "DRAFT"), body(50, 700, 3)].concat());
+        assert_eq!(out.nodes.len(), 2, "{angle}: {out:?}");
+        assert!(out.nodes.contains(&p("DRAFT")), "{angle}: {out:?}");
+    }
+    let ticks = [
+        slanted(8., 45., 100, 100, "Jan"),
+        slanted(8., 45., 130, 100, "Feb"),
+    ];
+    assert_eq!(export(&ticks.concat()).nodes, [p("Jan"), p("Feb")]);
+}

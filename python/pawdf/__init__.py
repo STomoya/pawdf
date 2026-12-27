@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path as _Path
 from typing import TYPE_CHECKING
 
-from pawdf import layout
+from pawdf import export, layout
 from pawdf._core import (
     Annotation,
     Annotations,
@@ -79,6 +79,7 @@ __all__ = [
     'UnsupportedEncryptionError',
     'Widget',
     '__version__',
+    'export',
     'layout',
     'open',
 ]

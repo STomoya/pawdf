@@ -4,6 +4,7 @@ members = [
   "crates/pawdf_core",
   "crates/pawdf_reader",
   "crates/pawdf_layout",
+  "crates/pawdf_export",
   "crates/pawdf_pyo3",
   "crates/pawdf_bench"
 ]
@@ -27,6 +28,7 @@ postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 pawdf_core = { path = "crates/pawdf_core" }
 pawdf_reader = { path = "crates/pawdf_reader" }
 pawdf_layout = { path = "crates/pawdf_layout" }
+pawdf_export = { path = "crates/pawdf_export" }
 
 [profile.release]
 lto = "thin"

@@ -13,6 +13,7 @@ use pawdf_layout as layout;
 use pawdf_reader as r;
 use r::{Diagnostic as CoreDiagnostic, Location};
 
+mod export;
 mod pickle;
 
 create_exception!(
@@ -2396,6 +2397,11 @@ mod _core {
         Tables, UnsupportedEncryptionError, Widget, Word, layout_pdfminer,
         layout_tables_borderless, layout_tables_ruled, layout_tables_tagged,
         layout_text_in_regions,
+    };
+
+    #[pymodule_export]
+    use super::export::{
+        ExportPage, export_html, export_html_page, export_markdown, export_markdown_page,
     };
 
     #[pymodule_export]

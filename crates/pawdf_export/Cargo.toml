@@ -1,0 +1,8 @@
+[package]
+name = "pawdf_export"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pawdf_reader = { workspace = true }
+pawdf_layout = { workspace = true }

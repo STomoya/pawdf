@@ -86,7 +86,7 @@ pub fn tagged(
         .flat_map(|(p, _, _)| p.cells.iter())
         .map(|c| c.glyphs.iter().flat_map(Range::clone).collect())
         .collect();
-    let (layouts, diagnostics) = pdfminer::analyze_sets(content, media_box, rotate, &sets, params);
+    let (layouts, diagnostics) = pdfminer::analyze_sets(content, media_box, rotate, &sets, params)?;
     let mut layouts = layouts.into_iter();
     let mut out = Vec::new();
     for (p, boxes, bbox) in kept {
@@ -197,23 +197,36 @@ struct RawCell {
 /// Generations are ignored, as `File::resolve` does.
 type Sequences = HashMap<(Option<u32>, u32), Vec<Range<usize>>>;
 
-/// Places the table's cells on its grid and keeps the rows with content on `page`; `None` when
-/// no row has.
-fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Part> {
+/// A cell's place on its table's grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    /// 0-based column.
+    pub col: usize,
+    /// Rows it spans, within the table.
+    pub row_span: usize,
+    /// Columns it spans.
+    pub col_span: usize,
+}
+
+/// Calls `f` with each `TR` of a `Table` element, on any page, and the places of its `TH` and `TD`
+/// children in order.
+/// Returns the number of rows and columns. Rows and columns are counted as for [`tagged`].
+pub fn tagged_grid<'a>(
+    table: &'a StructElement,
+    mut f: impl FnMut(&'a StructElement, &[Slot]),
+) -> (usize, usize) {
     let rows: Vec<&StructElement> = rows(table).collect();
     // Cells spanning down from rows above: the row they end before, and their columns, sorted
     // by first column so each row sweeps them once as its cells move right.
     let mut spanning: Vec<(usize, Range<usize>)> = Vec::new();
     let mut cols = 0;
-    let mut cells = Vec::new();
-    let mut in_row = Vec::new();
+    let mut slots = Vec::new();
     let mut opened = Vec::new();
-    let mut ranges = Vec::new();
     for (r, row) in rows.iter().enumerate() {
         spanning.retain(|(until, _)| *until > r);
         let mut col = 0;
         let mut next = 0;
-        let mut here = false;
+        slots.clear();
         for cell in row_cells(row) {
             while let Some((_, t)) = spanning.get(next).filter(|(_, t)| t.start <= col) {
                 col = col.max(t.end);
@@ -225,18 +238,10 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
             if row_span > 1 {
                 opened.push((r + row_span, col..end));
             }
-            any_sequence(cell, page, sequences, &mut |s| {
-                ranges.extend_from_slice(s);
-                false
-            });
-            here |= !ranges.is_empty();
-            in_row.push(RawCell {
-                row: r,
+            slots.push(Slot {
                 col,
                 row_span,
                 col_span,
-                header: cell.standard == "TH",
-                glyphs: merge(&mut ranges),
             });
             cols = cols.max(end);
             col = end;
@@ -245,16 +250,41 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
             spanning.append(&mut opened);
             spanning.sort_by_key(|(_, t)| t.start);
         }
-        if here {
-            cells.append(&mut in_row);
-        }
-        in_row.clear();
+        f(row, &slots);
     }
-    (!cells.is_empty()).then_some(Part {
-        rows: rows.len(),
-        cols,
-        cells,
-    })
+    (rows.len(), cols)
+}
+
+/// Places the table's cells on its grid and keeps the rows with content on `page`; `None` when
+/// no row has.
+fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Part> {
+    let mut cells = Vec::new();
+    let mut ranges = Vec::new();
+    let mut r = 0;
+    let (rows, cols) = tagged_grid(table, |row, slots| {
+        let first = cells.len();
+        let mut here = false;
+        for (cell, s) in row_cells(row).zip(slots) {
+            any_sequence(cell, page, sequences, &mut |s| {
+                ranges.extend_from_slice(s);
+                false
+            });
+            here |= !ranges.is_empty();
+            cells.push(RawCell {
+                row: r,
+                col: s.col,
+                row_span: s.row_span,
+                col_span: s.col_span,
+                header: cell.standard == "TH",
+                glyphs: merge(&mut ranges),
+            });
+        }
+        if !here {
+            cells.truncate(first);
+        }
+        r += 1;
+    });
+    (!cells.is_empty()).then_some(Part { rows, cols, cells })
 }
 
 fn merge(ranges: &mut Vec<Range<usize>>) -> Vec<Range<usize>> {

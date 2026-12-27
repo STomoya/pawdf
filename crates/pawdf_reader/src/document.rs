@@ -172,6 +172,11 @@ impl Page {
         self.index
     }
 
+    /// The document it belongs to.
+    pub fn document(&self) -> Document {
+        Document(Arc::clone(&self.doc))
+    }
+
     /// `/MediaBox` (inherited), or US Letter when missing.
     pub fn media_box(&self) -> Rect {
         self.info.media_box
@@ -404,6 +409,19 @@ impl std::fmt::Debug for Page {
 mod tests {
     use super::*;
     use crate::testutil::build_pdf;
+
+    #[test]
+    fn page_knows_its_document() {
+        let pdf = build_pdf(&[
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R 3 0 R 4 0 R] >>"),
+            (3, b"<< /Type /Page >>"),
+            (4, b"<< /Type /Page >>"),
+        ]);
+        let doc = Document::from_bytes(pdf).unwrap();
+        let again = doc.page(1).unwrap().document();
+        assert!(Arc::ptr_eq(&doc.0, &again.0));
+    }
 
     #[test]
     fn inherited_resources_are_shared_not_copied() {
