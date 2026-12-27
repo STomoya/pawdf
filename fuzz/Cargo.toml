@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4.13"
 pawdf_core = { path = "../crates/pawdf_core" }
 pawdf_reader = { path = "../crates/pawdf_reader", features = ["serde"] }
 pawdf_layout = { path = "../crates/pawdf_layout", features = ["serde"] }
+pawdf_export = { path = "../crates/pawdf_export" }
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 
 # Keep this crate out of the main workspace; it builds only with nightly.
@@ -118,6 +119,13 @@ bench = false
 [[bin]]
 name = "pickle"
 path = "fuzz_targets/pickle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "export"
+path = "fuzz_targets/export.rs"
 test = false
 doc = false
 bench = false
