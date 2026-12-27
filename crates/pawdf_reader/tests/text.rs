@@ -376,3 +376,17 @@ fn bad_type3_font_matrix_is_diagnosed() {
         c.diagnostics
     );
 }
+
+#[test]
+fn glyphs_named_after_their_code() {
+    // TeX names the glyphs of a bitmap font so; `a101` and `a10` are Dingbats names too.
+    let t3 = b"<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 0.001 0 0] /FontBBox [0 0 1000 1000] /FirstChar 10 /Widths [1000] /Encoding << /Differences [10 /a10 33 /a1 101 /a101 116 /a116] >> /CharProcs << >> >>";
+    let c = run(
+        b"BT /T3 10 Tf (te\\012!) Tj ET",
+        "<< /Font << /T3 5 0 R >> >>",
+        &[(5, t3)],
+    );
+    let text: Vec<&str> = c.glyphs.iter().map(|g| g.text.as_str()).collect();
+    assert_eq!(text, ["t", "e", "\u{FFFD}", "\u{2701}"]);
+    assert_eq!(kinds(&c), [DiagnosticKind::UnmappedGlyph]);
+}

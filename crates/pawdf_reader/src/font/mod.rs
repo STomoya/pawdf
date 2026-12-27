@@ -17,7 +17,7 @@ use crate::document::numbers;
 use crate::geom::Matrix;
 use crate::model::{FontInfo, FontKind, WritingMode};
 use cid::{Cid, Vertical, load_type0};
-use encoding::{cff_builtin, glyph_unicode, type1_builtin};
+use encoding::{cff_builtin, glyph_unicode, type1_builtin, type3_unicode};
 
 pub(crate) const GLYPH_SCALE: Matrix = Matrix {
     a: 0.001,
@@ -371,10 +371,11 @@ pub(crate) fn load_font(
                     tt.unicode(tt.simple_gid(code)?).map(String::from)
                 })
                 .or_else(|| {
-                    names
-                        .get(usize::from(code))?
-                        .as_deref()
-                        .and_then(glyph_unicode)
+                    let name = names.get(usize::from(code))?.as_deref()?;
+                    match kind {
+                        FontKind::Type3 => type3_unicode(code, name),
+                        _ => glyph_unicode(name),
+                    }
                 })
         })
         .collect();
@@ -756,6 +757,16 @@ mod tests {
             b"<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [34 /a1] >> >>",
         )]);
         assert_eq!(text(&f, 0x21).as_deref(), Some("\u{2701}"));
+    }
+
+    #[test]
+    fn renumbered_dingbats() {
+        let (f, _) = load(&[(
+            5,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [1 /a1 35 /a35] >> >>",
+        )]);
+        assert_eq!(text(&f, 1).as_deref(), Some("\u{2701}"));
+        assert_eq!(text(&f, 35).as_deref(), Some("\u{2605}"));
     }
 
     #[test]
