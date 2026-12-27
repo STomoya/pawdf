@@ -298,3 +298,49 @@ fn header_that_is_no_heading_stays_in_the_text() {
     let out = export(&headed(&pages));
     assert_eq!(out[0].nodes[0], p("Annex rules"));
 }
+
+#[test]
+fn bold_headers_with_page_numbers_are_no_headings() {
+    let chapter = |i: usize| {
+        format!(
+            "Chapter {}: {}",
+            i / 4 + 1,
+            ["Alpha", "Beta", "Gamma"][i / 4]
+        )
+    };
+    let apart = |i: usize| match i % 2 {
+        0 => vec![
+            tb(10, 50, 770, &format!("{}", i + 10)),
+            tb(10, 85, 770, ["Introduction", "Methods"][i / 6]),
+        ],
+        _ => vec![],
+    };
+    let before = |i| vec![tb(10, 50, 20, &format!("{} | {}", i + 10, chapter(i)))];
+    let after = |i| vec![tb(10, 50, 770, &format!("{} - {}", chapter(i), i + 10))];
+    let header: [&dyn Fn(usize) -> Vec<String>; 3] = [&apart, &before, &after];
+    for of in header {
+        let contents: Vec<Vec<String>> = (0..12).map(of).collect();
+        let contents: Vec<&[String]> = contents.iter().map(Vec::as_slice).collect();
+        assert_eq!(levels(&headed(&contents)), []);
+    }
+}
+
+#[test]
+fn chapter_titles_opening_nearby_pages_are_headings() {
+    let titles: Vec<[String; 1]> = (1..4)
+        .map(|n| [tb(10, 50, 770, &format!("{n} Part"))])
+        .collect();
+    let mut contents: Vec<&[String]> = vec![&[]; 12];
+    for (i, title) in titles.iter().enumerate() {
+        contents[2 * i] = title;
+    }
+    assert_eq!(levels(&headed(&contents)).len(), 3);
+}
+
+#[test]
+fn lone_heading_on_a_page_joins_its_number() {
+    let opening = [t(18, 50, 500, "1"), t(18, 90, 500, "Introduction")].concat();
+    let text = [t(10, 50, 500, "a line of plain body text")].concat();
+    let out = export(&pages(&[opening, text.repeat(3)]));
+    assert_eq!(out[0].nodes, [h(1, "1 Introduction")]);
+}

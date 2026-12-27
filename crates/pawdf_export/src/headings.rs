@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
+use pawdf_layout::Line;
 use pawdf_reader::{PageContent, Rect};
 
 use crate::draft::{Draft, Item, Kind, body, union};
@@ -16,8 +17,12 @@ const HEADING_SCALE: f64 = 1.2;
 const BOLD_SCALE: f64 = 0.95;
 /// Fewer letters and digits than this are a drop cap or a stray symbol, not a heading.
 const HEADING_CHARS: usize = 2;
-/// How far a title is from its section number, in font sizes. Columns are further apart.
+/// A longer section number is none.
+const NUMBER_LENGTH: usize = 40;
+/// How far a title is from its section number at most, in font sizes.
 const TITLE_GAP: f64 = 4.;
+/// How many items are looked at for the rest of a heading.
+const MAX_TRIES: usize = 64;
 /// This many bold runs on one row are the titles of a table's columns.
 const COLUMN_TITLES: usize = 3;
 /// This many dots lead to a page number in a table of contents.
@@ -52,17 +57,87 @@ impl Style {
             Style::Plain
         }
     }
+}
 
-    /// Whether a line of this style and the `next`, showing `text`, can be parts of one text.
-    pub(crate) fn continues(&self, next: &Style, text: &str) -> bool {
-        match (self, next) {
+/// A line of a block, as it is set.
+pub(crate) struct SetLine<'a> {
+    pub line: &'a Line,
+    pub style: Style,
+    /// Its main size.
+    pub size: u32,
+    /// Whether all of it is bold.
+    pub bold: bool,
+    /// Whether it starts, and ends, with some bold text and has other text too.
+    pub starts_bold: bool,
+    pub ends_bold: bool,
+}
+
+impl SetLine<'_> {
+    /// Whether this and the `next` line can be parts of one text. Stacked headings are told apart
+    /// by their numbers if `numbered`.
+    pub(crate) fn continues(&self, next: &SetLine, numbered: bool) -> bool {
+        match (&self.style, &next.style) {
             (Style::Plain, Style::Plain) => true,
-            // The next of two stacked headings.
-            _ if section_depth(text).is_some() => false,
+            _ if numbered && section_depth(&next.line.text).is_some() => false,
             (Style::Large(a), Style::Large(b)) => !is_large(*a.max(b), *a.min(b)),
-            _ => self == next,
+            (a, b) => a == b,
         }
     }
+
+    fn is_bold(&self) -> bool {
+        matches!(self.style, Style::Bold(_))
+    }
+
+    fn is_number(&self) -> bool {
+        number_depth(self.line.text.trim()).is_some()
+    }
+}
+
+/// Makes the bold lines of a block plain where they are a part of its text: too many for a
+/// heading, or the middle of a sentence.
+pub(crate) fn keep_sentences(lines: &mut [SetLine]) {
+    // A number above its title goes with it.
+    for i in 1..lines.len() {
+        if let Some([number, title]) = lines.get_mut(i - 1..=i)
+            && title.style == Style::Bold(number.size)
+            && number.bold
+            && number.is_number()
+        {
+            number.style = Style::Bold(number.size);
+        }
+    }
+    let mut start = 0;
+    while start < lines.len() {
+        let run = lines.iter().skip(start).take_while(|l| l.is_bold()).count();
+        if run > 0 && is_text(lines, start, start + run) {
+            for l in lines.iter_mut().skip(start).take(run) {
+                l.style = Style::Plain;
+            }
+        }
+        start += run + 1;
+    }
+}
+
+/// Whether the bold lines from `start` to `end` are a part of the text around them.
+fn is_text(lines: &[SetLine], start: usize, end: usize) -> bool {
+    if end - start > HEADING_LINES {
+        return true;
+    }
+    let Some(before) = start.checked_sub(1).and_then(|i| lines.get(i)) else {
+        return false;
+    };
+    let text = before.line.text.trim_end();
+    if before.ends_bold || text.ends_with(['-', '\u{ad}', '\u{2010}']) {
+        return true;
+    }
+    let numbered = |l: &SetLine| l.is_number() || section_depth(&l.line.text).is_some();
+    if lines.get(start).is_some_and(numbered) {
+        return false;
+    }
+    lines.get(end).is_some_and(|after| {
+        let mut text = after.line.text.trim_start().chars();
+        after.starts_bold || text.next().is_some_and(char::is_lowercase)
+    })
 }
 
 /// How a heading is set: its size, and whether it is bold.
@@ -80,13 +155,18 @@ pub(crate) struct Headings {
 }
 
 impl Headings {
-    pub(crate) fn new(drafts: &[Draft]) -> Self {
+    /// Joins the headings that layout analysis took apart, too.
+    pub(crate) fn new(drafts: &mut [Draft]) -> Self {
         let all: usize = drafts.iter().flat_map(|d| d.sizes.values()).sum();
         let mut new = Headings {
             body: body(drafts),
             bold: 2 * drafts.iter().map(|d| d.bold).sum::<usize>() <= all,
             levels: BTreeMap::new(),
         };
+        for d in drafts.iter_mut().filter(|d| !d.tagged) {
+            d.items = join_numbers(std::mem::take(&mut d.items), new.body);
+            clear_column_titles(&mut d.items);
+        }
         let mut looks = BTreeSet::new();
         let mut depths: BTreeMap<Look, BTreeMap<usize, usize>> = BTreeMap::new();
         for item in drafts.iter().flat_map(|d| &d.items) {
@@ -219,6 +299,9 @@ fn lower_at(name: &str, at: usize) -> bool {
 
 /// How many parts a section number has: `3.2.1`, `4.`, `A.1` or `A.`.
 fn number_depth(s: &str) -> Option<usize> {
+    if s.len() > NUMBER_LENGTH {
+        return None;
+    }
     let bare = s.strip_suffix('.').unwrap_or(s);
     let mut depth = 0;
     for part in bare.split('.') {
@@ -282,6 +365,7 @@ impl Mark<'_> {
     fn takes(&self, next: &Mark) -> bool {
         (self.size, self.bold) == (next.size, next.bold)
             && self.lines + next.lines <= HEADING_LINES + usize::from(self.is_label())
+            && !next.is_numbered()
     }
 
     fn is_label(&self) -> bool {
@@ -304,7 +388,7 @@ impl Mark<'_> {
 
 /// Joins a section number to its title, and the title to its next lines, where layout analysis
 /// took them apart.
-pub(crate) fn join_numbers(items: Vec<Item>, body: u32) -> Vec<Item> {
+fn join_numbers(items: Vec<Item>, body: u32) -> Vec<Item> {
     let mut items: Vec<Option<Item>> = items.into_iter().map(Some).collect();
     let marks = items.iter().enumerate().filter_map(|(i, item)| {
         let mark = Mark::new(item.as_ref()?, body).filter(|m| !m.is_numbered())?;
@@ -312,21 +396,48 @@ pub(crate) fn join_numbers(items: Vec<Item>, body: u32) -> Vec<Item> {
     });
     let mut parts: Vec<(f64, usize)> = marks.collect();
     parts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for at in 0..items.len() {
-        while let Some(next) = next_part(&items, &parts, at, body) {
+    let edges = left_edges(&items, body);
+    for mut at in 0..items.len() {
+        while let Some(next) = next_part(&items, &parts, &edges, at, body) {
+            let whole = items.get_mut(at).and_then(Option::take);
             let part = items.get_mut(next).and_then(Option::take);
-            if let (Some(part), Some(Some(whole))) = (part, items.get_mut(at)) {
-                append(whole, part);
+            let (Some(mut whole), Some(part)) = (whole, part) else {
+                break;
+            };
+            // Layout analysis can read a number early, with others in the margin.
+            if is_label(&whole) {
+                at = next;
+            }
+            append(&mut whole, part);
+            if let Some(place) = items.get_mut(at) {
+                *place = Some(whole);
             }
         }
     }
     items.into_iter().flatten().collect()
 }
 
+fn is_label(item: &Item) -> bool {
+    matches!(&item.kind, Kind::Text { text, .. } if number_depth(text).is_some())
+}
+
+/// Where the lines of the body text start, sorted.
+fn left_edges(items: &[Option<Item>], body: u32) -> Vec<f64> {
+    let texts = items
+        .iter()
+        .flatten()
+        .filter(|i| Mark::new(i, body).is_none());
+    let texts = texts.filter(|i| matches!(&i.kind, Kind::Text { text, .. } if has_letters(text)));
+    let mut edges: Vec<f64> = texts.filter_map(|i| Some(i.bbox?.x0)).collect();
+    edges.sort_by(f64::total_cmp);
+    edges
+}
+
 /// The item that goes on where the numbered item `at` stops, among `parts` by their tops.
 fn next_part(
     items: &[Option<Item>],
     parts: &[(f64, usize)],
+    edges: &[f64],
     at: usize,
     body: u32,
 ) -> Option<usize> {
@@ -336,11 +447,18 @@ fn next_part(
         false => (whole.bbox.y1, whole.points() / 2.),
     };
     let from = parts.partition_point(|(y, _)| *y < top - reach);
-    let near = parts.iter().skip(from);
+    // shortcut: 64 items on one row, sort each row by x when real pages have more.
+    let near = parts.iter().skip(from).take(MAX_TRIES);
     let near = near.take_while(|(y, _)| *y <= top + reach);
     let marks = near.filter_map(|(_, i)| Some((*i, Mark::new(items.get(*i)?.as_ref()?, body)?)));
+    let starts_column = |m: &Mark| {
+        let reach = m.points() / 2.;
+        let from = edges.partition_point(|x| *x < m.bbox.x0 - reach);
+        edges.get(from).is_some_and(|x| *x <= m.bbox.x0 + reach)
+    };
     let found = marks.filter(|(_, m)| match whole.is_label() {
-        true => whole.is_beside(m),
+        // A table's value can end right before a heading of the next column.
+        true => whole.is_beside(m) && (starts_column(&whole) || !starts_column(m)),
         false => whole.is_above(m),
     });
     let first = found.min_by(|(_, a), (_, b)| a.bbox.x0.total_cmp(&b.bbox.x0));
@@ -368,9 +486,14 @@ fn append(whole: &mut Item, part: Item) {
 }
 
 /// Takes the titles of a table's columns for plain text.
-pub(crate) fn clear_column_titles(items: &mut [Item]) {
+fn clear_column_titles(items: &mut [Item]) {
     let row = |i: &Item| match (&i.kind, i.bbox) {
-        (Kind::Text { bold: true, .. }, Some(b)) => Some(((b.y0 + b.y1) / 2., (b.y1 - b.y0) / 2.)),
+        (
+            Kind::Text {
+                text, bold: true, ..
+            },
+            Some(b),
+        ) if has_letters(text) => Some(((b.y0 + b.y1) / 2., (b.y1 - b.y0) / 2.)),
         _ => None,
     };
     let mut middles: Vec<f64> = items.iter().filter_map(row).map(|(y, _)| y).collect();
@@ -390,6 +513,31 @@ pub(crate) fn clear_column_titles(items: &mut [Item]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_takes_one_number() {
+        let item = |x0: f64, text: &str| Item {
+            bbox: Some(Rect {
+                x0,
+                y0: 0.,
+                x1: x0 + 5.,
+                y1: 10.,
+            }),
+            kind: Kind::Text {
+                text: text.into(),
+                lines: 1,
+                size: 20,
+                bold: true,
+            },
+        };
+        let items = vec![item(20., "2"), item(40., "Results"), item(0., "1")];
+        let joined = join_numbers(items, 20);
+        let texts = joined.iter().map(|i| match &i.kind {
+            Kind::Text { text, .. } => text.as_str(),
+            Kind::Node(_) => "",
+        });
+        assert_eq!(texts.collect::<Vec<_>>(), ["2 Results", "1"]);
+    }
 
     #[test]
     fn bold_names() {

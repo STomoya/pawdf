@@ -64,10 +64,10 @@ pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
 /// Takes bold headers that are on too few pages to be removed, as those of an annex, for plain
 /// text: they are no headings.
 fn clear_headers(drafts: &mut [Draft], body: u32) {
-    let mut found: HashMap<(bool, String), Vec<usize>> = HashMap::new();
+    let mut found: HashMap<Header, Vec<usize>> = HashMap::new();
     for (page, d) in drafts.iter().enumerate().filter(|(_, d)| !d.tagged) {
         for i in &d.items {
-            if let Some(key) = bold_header(i, d.height, body) {
+            for key in bold_header(i, page, d.height, body) {
                 found.entry(key).or_default().push(page);
             }
         }
@@ -84,19 +84,24 @@ fn clear_headers(drafts: &mut [Draft], body: u32) {
     for (page, d) in drafts.iter_mut().enumerate() {
         let height = d.height;
         for i in &mut d.items {
-            let key = bold_header(i, height, body);
-            let repeats = key.and_then(|k| found.get(&k));
-            if repeats.is_some_and(|pages| pages.binary_search(&page).is_ok())
-                && let Kind::Text { bold, .. } = &mut i.kind
-            {
+            let repeats = bold_header(i, page, height, body).iter().any(|key| {
+                let pages = found.get(key);
+                pages.is_some_and(|pages| pages.binary_search(&page).is_ok())
+            });
+            if repeats && let Kind::Text { bold, .. } = &mut i.kind {
                 *bold = false;
             }
         }
     }
 }
 
-/// Where a bold line of the body's size is, at the top or at the bottom, and its text.
-fn bold_header(item: &Item, height: f64, body: u32) -> Option<(bool, String)> {
+/// Whether a header is at the top, its text without the page number, and how far that number is
+/// from the page's index: the same on every page, while a chapter's number is not.
+type Header = (bool, String, Option<i64>);
+
+/// The headers that a bold line of the body's size could be: with a page number before it, after
+/// it, or without one.
+fn bold_header(item: &Item, page: usize, height: f64, body: u32) -> Vec<Header> {
     let Kind::Text {
         text,
         size,
@@ -104,10 +109,21 @@ fn bold_header(item: &Item, height: f64, body: u32) -> Option<(bool, String)> {
         ..
     } = &item.kind
     else {
-        return None;
+        return Vec::new();
     };
-    let top = edge(item, height).filter(|_| !is_large(*size, body))?;
-    Some((top, text.clone()))
+    let Some(top) = edge(item, height).filter(|_| !is_large(*size, body)) else {
+        return Vec::new();
+    };
+    let offset = |number: &str| Some(i64::from(number.parse::<u32>().ok()?) - page as i64);
+    let numbered = [
+        text.split_once(char::is_whitespace),
+        text.rsplit_once(char::is_whitespace).map(|(a, b)| (b, a)),
+    ];
+    let numbered = numbered.into_iter().flatten().filter_map(|(number, rest)| {
+        let offset = offset(number)?;
+        Some((top, rest.to_owned(), Some(offset)))
+    });
+    numbered.chain([(top, text.clone(), None)]).collect()
 }
 
 fn candidate(item: &Item, height: f64) -> Option<Key> {

@@ -155,6 +155,18 @@ fn unreached_bold_line_is_not_split_off() {
 }
 
 #[test]
+fn unreached_numbered_lines_are_not_split() {
+    let c = [
+        line(0, "one"),
+        t(18, 50, 500, "1 Alpha"),
+        t(18, 50, 480, "2 Beta"),
+        t(10, 50, 300, "a longer line of plain body text"),
+    ];
+    let out = page(&c, vec![el("P", vec![Mc(0, 0)])]);
+    assert!(out.contains("<p>1 Alpha 2 Beta</p>"), "{out}");
+}
+
+#[test]
 fn figure_keeps_alt_and_caption() {
     let picture = format!(
         "q 200 0 0 100 50 500 cm /Im1 Do Q {}",

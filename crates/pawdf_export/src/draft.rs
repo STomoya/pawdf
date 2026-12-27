@@ -9,7 +9,7 @@ use pawdf_layout::{Block, Layout, Line, Orientation};
 use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
 
 use crate::Error;
-use crate::headings::{Headings, Style};
+use crate::headings::{self, Headings, SetLine, Style};
 use crate::text::join_lines;
 use crate::tree::{Node, PageExport};
 
@@ -243,30 +243,52 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
 }
 
 /// The page's visible text in reading order: one item per layout block, or more where a heading is
-/// set tight against other text. `bold` tells which of the page's fonts are.
+/// set tight against other text. `bold` tells which of the page's fonts are; without it, the page is
+/// tagged and its headings are not looked for.
 pub(crate) fn text_items(
     content: &PageContent,
     page: &Page,
     params: &Params,
-    bold: &[bool],
+    bold: Option<&[bool]>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Item>, Error> {
     let all = (0..content.glyphs.len()).collect();
     let layouts = group(content, page, params, &[all], diagnostics)?;
     let body = main_size(&sizes(content));
-    let style = |l: &Line| {
-        let glyphs = || l.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
+    let fonts = bold.unwrap_or_default();
+    let set = |line| {
+        let glyphs = || shown(line, content);
         let size = main_size(&count_sizes(glyphs()));
-        Style::new(&l.text, size, is_bold(glyphs(), bold), body)
+        let whole = is_bold(glyphs(), fonts);
+        let edge = |g: Option<&Glyph>| !whole && g.is_some_and(|g| is_bold([g], fonts));
+        SetLine {
+            line,
+            style: Style::new(&line.text, size, whole, body),
+            size,
+            bold: whole,
+            starts_bold: edge(glyphs().next()),
+            ends_bold: edge(glyphs().last()),
+        }
     };
-    let same = |a: &Line, b: &Line| style(a).continues(&style(b), &b.text);
+    let same = |a: &SetLine, b: &SetLine| a.continues(b, bold.is_some());
     let mut items = Vec::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
-        let parts = layout.blocks.iter().flat_map(|b| b.lines.chunk_by(same));
-        let found = parts.filter_map(|lines| text_item(lines, content, page, bold, i > 0));
-        insert_run(&mut items, found.collect());
+        let mut found = Vec::new();
+        for block in &layout.blocks {
+            let mut lines: Vec<SetLine> = block.lines.iter().map(set).collect();
+            headings::keep_sentences(&mut lines);
+            let parts = lines.chunk_by(same);
+            found.extend(parts.filter_map(|p| text_item(p, content, page, fonts, i > 0)));
+        }
+        insert_run(&mut items, found);
     }
     Ok(items)
+}
+
+/// The line's glyphs that have a size, without spaces.
+fn shown<'a>(line: &'a Line, content: &'a PageContent) -> impl Iterator<Item = &'a Glyph> {
+    let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
+    glyphs.filter(|g| size(g).is_some())
 }
 
 /// How many characters there are, and how many of them are bold.
@@ -292,18 +314,18 @@ fn is_bold<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>, bold: &[bool]) -> bo
 }
 
 fn text_item(
-    lines: &[Line],
+    lines: &[SetLine],
     content: &PageContent,
     page: &Page,
     bold: &[bool],
     turned: bool,
 ) -> Option<Item> {
-    let text = join_lines(lines.iter().map(|l| l.text.as_str()));
+    let text = join_lines(lines.iter().map(|l| l.line.text.as_str()));
     if text.is_empty() {
         return None;
     }
-    let glyphs = || lines.iter().flat_map(|l| l.glyphs.iter().copied());
-    let shown = || glyphs().filter_map(|g| content.glyphs.get(g));
+    let glyphs = lines.iter().flat_map(|l| l.line.glyphs.iter().copied());
+    let shown = || lines.iter().flat_map(|l| shown(l.line, content));
     let bold = is_bold(shown(), bold);
     let sizes = count_sizes(shown());
     let size = match bold {
@@ -311,7 +333,7 @@ fn text_item(
         false => sizes.first_key_value().map_or(0, |(least, _)| *least),
     };
     Some(Item {
-        bbox: glyphs_box(content, &page.display_matrix(), glyphs()),
+        bbox: glyphs_box(content, &page.display_matrix(), glyphs),
         kind: Kind::Text {
             text,
             lines: lines.len(),

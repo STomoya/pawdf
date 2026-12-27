@@ -503,3 +503,193 @@ fn number_tight_below_a_paragraph_joins_its_title() {
     let out = export(&c.concat());
     assert_eq!(headings(&out), [&h(3, "7.4.10 Crypt filter")]);
 }
+
+#[test]
+fn joined_heading_stays_below_the_text_before_it() {
+    let c = [
+        t(9, 50, 660, "NOTE"),
+        t(9, 90, 660, "This is the text of the note"),
+        tb(10, 50, 646, "7.4.1"),
+        tb(10, 90, 646, "Next section"),
+        body(50, 600, 3),
+    ];
+    let out = markdown(&export(&c.concat()).nodes);
+    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} in {out}"));
+    assert!(
+        at("text of the note") < at("### 7.4.1 Next section"),
+        "{out}"
+    );
+}
+
+#[test]
+fn table_value_does_not_join_the_heading_of_the_next_column() {
+    let row = |y, name, value: String| [t(10, 50, y, name), value].concat();
+    let left = [
+        row(712, "Model A", t(10, 180, 712, "27.3")),
+        row(700, "Model B", tb(10, 242, 700, "28.4")),
+        body(50, 640, 6),
+    ];
+    let right = [tb(10, 300, 700, "Results"), body(300, 680, 9)];
+    let out = export(&[left.concat(), right.concat()].concat());
+    assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
+}
+
+#[test]
+fn number_joins_its_title_beside_another_column() {
+    let right = [
+        tb(10, 300, 700, "3.1"),
+        tb(10, 335, 700, "Results"),
+        body(300, 680, 9),
+        body(335, 500, 2),
+    ];
+    let out = export(&[body(50, 712, 12), right.concat()].concat());
+    assert_eq!(headings(&out), [&h(2, "3.1 Results")], "{out:?}");
+}
+
+/// A 10 pt line with one part in bold.
+fn mixed(y: u32, plain: &str, bold: &str, plain_after: &str) -> String {
+    format!(
+        "BT /F1 10 Tf 50 {y} Td ({plain}) Tj /F2 10 Tf ({bold}) Tj /F1 10 Tf ({plain_after}) Tj ET "
+    )
+}
+
+#[test]
+fn bold_line_inside_a_paragraph_stays() {
+    let first = t(10, 50, 700, "It has a tray that moves.");
+    for (lines, want) in [
+        (
+            [
+                mixed(700, "It has a tray. ", "Never touch the moving exam-", ""),
+                tb(10, 50, 688, "ple tray while it is running at full"),
+                mixed(676, "", "speed.", " Then go on with the work."),
+            ],
+            "example tray while it is running at full speed. Then",
+        ),
+        (
+            [
+                first.clone(),
+                tb(10, 50, 688, "Never touch it while it runs at full"),
+                mixed(676, "", "speed.", " Then go on with the work."),
+            ],
+            "moves. Never touch it while it runs at full speed. Then",
+        ),
+        (
+            [
+                first.clone(),
+                tb(10, 50, 688, "Start Button"),
+                t(10, 50, 676, "is what you press then."),
+            ],
+            "moves. Start Button is",
+        ),
+        (
+            [
+                mixed(700, "It has a tray. ", "Never touch the tray", ""),
+                tb(10, 50, 688, "while it is running at full speed."),
+                t(10, 50, 676, "Then go on with the work."),
+            ],
+            "the tray while it is running at full speed. Then",
+        ),
+        (
+            [
+                first.clone(),
+                tb(10, 50, 688, "Never touch the tray made by"),
+                mixed(676, "", "ACME.", " Then go on with the work."),
+            ],
+            "moves. Never touch the tray made by ACME. Then",
+        ),
+        (
+            [
+                t(10, 50, 700, "It has a tray that is mov-"),
+                tb(10, 50, 688, "ing at full speed."),
+                t(10, 50, 676, "Then go on with the work."),
+            ],
+            "is moving at full speed. Then",
+        ),
+    ] {
+        let out = export(&[lines.concat(), body(50, 600, 3)].concat());
+        assert!(headings(&out).is_empty(), "{out:?}");
+        assert!(html(&out.nodes).contains(want), "{out:?}");
+    }
+}
+
+#[test]
+fn bold_title_between_tight_paragraphs_is_a_heading() {
+    let after = [
+        t(10, 50, 676, "The text goes on here."),
+        mixed(676, "", "Start.", " The text goes on here."),
+    ];
+    for (i, last) in after.into_iter().enumerate() {
+        // Without text above, a bold start of the next paragraph says nothing.
+        let above = t(10, 50, 700, "The text ends here.").repeat(1 - i);
+        let c = [above, tb(10, 50, 688, "Encoders"), last, body(50, 600, 3)];
+        let out = export(&c.concat());
+        assert_eq!(headings(&out), [&h(1, "Encoders")], "{out:?}");
+    }
+}
+
+#[test]
+fn bold_start_of_a_line_is_no_heading() {
+    let out = export(
+        &[
+            mixed(700, "", "Residual Dropout", " We use it"),
+            body(50, 670, 3),
+        ]
+        .concat(),
+    );
+    assert_eq!(out.nodes[0], p("Residual Dropout We use it"));
+}
+
+#[test]
+fn long_bold_text_is_not_split_at_a_number() {
+    let lines = [
+        "Warning: switch the machine off",
+        "and let it cool down for at least",
+        "10 minutes before you open the lid",
+        "to clean it, or it will burn you,",
+        "and keep the children away",
+    ];
+    let bold = (0u32..)
+        .zip(lines)
+        .map(|(i, s)| tb(10, 50, 700 - 12 * i, s));
+    let out = export(&[bold.collect(), body(50, 600, 9)].concat());
+    assert_eq!(out.nodes[0], p(&lines.join(" ")));
+}
+
+#[test]
+fn values_beside_a_heading_are_no_column_titles() {
+    let row = [(50, "28.4"), (150, "41.8"), (320, "Results")].map(|(x, s)| tb(10, x, 700, s));
+    let out = export(&[row.concat(), body(50, 600, 3)].concat());
+    assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
+}
+
+#[test]
+fn number_set_in_another_way_does_not_join() {
+    for title in [
+        t(14, 90, 700, "Introduction"),
+        tb(10, 90, 700, "Introduction"),
+    ] {
+        let c = [tb(14, 50, 700, "1"), title, body(50, 600, 3)];
+        let out = export(&c.concat());
+        assert_eq!(headings(&out), [&h(1, "Introduction")], "{out:?}");
+    }
+}
+
+#[test]
+fn number_above_its_term_joins_it() {
+    let entry = |y, n, term| {
+        [
+            tb(10, 50, y, n),
+            tb(10, 50, y - 12, term),
+            t(10, 50, y - 24, "dictionary followed by bytes."),
+        ]
+        .concat()
+    };
+    let c = [
+        entry(700, "3.63 ", "stream object"),
+        entry(664, "3.64 ", "string object"),
+        body(50, 500, 3),
+    ];
+    let out = export(&c.concat());
+    let want = [&h(2, "3.63 stream object"), &h(2, "3.64 string object")];
+    assert_eq!(headings(&out), want, "{out:?}");
+}

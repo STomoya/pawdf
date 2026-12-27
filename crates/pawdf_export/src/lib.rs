@@ -85,7 +85,7 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
         first.diagnostics.splice(0..0, tree.tree.diagnostics);
     }
     let removed = running::remove(&mut drafts);
-    let headings = Headings::new(&drafts);
+    let headings = Headings::new(&mut drafts);
     let pages = drafts.into_iter().zip(removed);
     Ok(pages
         .map(|(d, removed)| PageExport {
@@ -103,7 +103,7 @@ pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
     let tree = Tree::new(page.document().structure_tree());
     let mut draft = draft(page, &tree, options)?;
     draft.diagnostics.splice(0..0, tree.tree.diagnostics);
-    let headings = Headings::new(std::slice::from_ref(&draft));
+    let headings = Headings::new(std::slice::from_mut(&mut draft));
     Ok(draft.finish(&headings))
 }
 
