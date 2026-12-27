@@ -76,7 +76,7 @@ fn count_sizes<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Sizes {
 }
 
 /// The size of most characters, the smaller one of equals; 0 without any.
-fn main_size(sizes: &Sizes) -> u32 {
+pub(crate) fn main_size(sizes: &Sizes) -> u32 {
     let most = sizes.iter().max_by_key(|(s, n)| (**n, Reverse(**s)));
     most.map_or(0, |(s, _)| *s)
 }
@@ -259,7 +259,7 @@ pub(crate) fn text_items(
         let size = main_size(&count_sizes(glyphs()));
         Style::new(&l.text, size, is_bold(glyphs(), bold), body)
     };
-    let same = |a: &Line, b: &Line| style(a).continues(&style(b));
+    let same = |a: &Line, b: &Line| style(a).continues(&style(b), &b.text);
     let mut items = Vec::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
         let parts = layout.blocks.iter().flat_map(|b| b.lines.chunk_by(same));

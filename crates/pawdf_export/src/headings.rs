@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use pawdf_reader::PageContent;
+use pawdf_reader::{PageContent, Rect};
 
-use crate::draft::{Draft, Item, Kind, body};
-use crate::text::is_roman;
+use crate::draft::{Draft, Item, Kind, body, union};
+use crate::text::{is_roman, join_lines};
 
 /// A block with more lines than this is never a heading.
 const HEADING_LINES: usize = 3;
@@ -15,6 +15,8 @@ const HEADING_SCALE: f64 = 1.2;
 const BOLD_SCALE: f64 = 0.95;
 /// Fewer letters and digits than this are a drop cap or a stray symbol, not a heading.
 const HEADING_CHARS: usize = 2;
+/// How far a title is from its section number, in font sizes. Columns are further apart.
+const TITLE_GAP: f64 = 4.;
 /// This many bold runs on one row are the titles of a table's columns.
 const COLUMN_TITLES: usize = 3;
 /// This many dots lead to a page number in a table of contents.
@@ -46,9 +48,12 @@ impl Style {
         }
     }
 
-    /// Whether lines of these styles can be parts of one text.
-    pub(crate) fn continues(&self, next: &Style) -> bool {
+    /// Whether a line of this style and the `next`, showing `text`, can be parts of one text.
+    pub(crate) fn continues(&self, next: &Style, text: &str) -> bool {
         match (self, next) {
+            (Style::Plain, Style::Plain) => true,
+            // The next of two stacked headings.
+            _ if section_depth(text).is_some() => false,
             (Style::Large(a), Style::Large(b)) => !is_large(*a.max(b), *a.min(b)),
             _ => self == next,
         }
@@ -179,6 +184,156 @@ fn lower_at(name: &str, at: usize) -> bool {
     rest.starts_with(|c: char| c.is_lowercase())
 }
 
+/// How many parts a section number has: `3.2.1`, `4.`, `A.1` or `A.`.
+fn number_depth(s: &str) -> Option<usize> {
+    let bare = s.strip_suffix('.').unwrap_or(s);
+    let mut depth = 0;
+    for part in bare.split('.') {
+        // A longer one is a year.
+        let digits = (1..=3).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+        let letter = depth == 0 && part.len() == 1 && part.bytes().all(|b| b.is_ascii_uppercase());
+        if !digits && !letter {
+            return None;
+        }
+        depth += 1;
+    }
+    // A letter alone is a word.
+    (s.contains('.') || s.starts_with(|c: char| c.is_ascii_digit())).then_some(depth)
+}
+
+/// The depth of the section number that `text` starts with.
+fn section_depth(text: &str) -> Option<usize> {
+    let (number, title) = text.split_once(char::is_whitespace)?;
+    number_depth(number).filter(|_| !title.trim().is_empty())
+}
+
+/// An item that stands out from the body text.
+struct Mark<'a> {
+    text: &'a str,
+    lines: usize,
+    size: u32,
+    bold: bool,
+    bbox: Rect,
+}
+
+impl Mark<'_> {
+    fn new(item: &Item, body: u32) -> Option<Mark<'_>> {
+        let Kind::Text {
+            text,
+            lines,
+            size,
+            bold,
+        } = &item.kind
+        else {
+            return None;
+        };
+        let stands_out = is_large(*size, body) || *bold && is_bold_size(*size, body);
+        Some(Mark {
+            text,
+            lines: *lines,
+            size: *size,
+            bold: *bold,
+            bbox: item.bbox.filter(|_| stands_out)?,
+        })
+    }
+
+    fn points(&self) -> f64 {
+        f64::from(self.size) / 2.
+    }
+
+    fn is_numbered(&self) -> bool {
+        number_depth(self.text).is_some() || section_depth(self.text).is_some()
+    }
+
+    /// Whether `next`, without a number, could be a part of the same heading.
+    fn takes(&self, next: &Mark) -> bool {
+        (self.size, self.bold) == (next.size, next.bold)
+            && self.lines + next.lines <= HEADING_LINES + usize::from(self.is_label())
+    }
+
+    fn is_label(&self) -> bool {
+        number_depth(self.text).is_some()
+    }
+
+    /// Whether `title`, on the row of this number, goes with it.
+    fn is_beside(&self, title: &Mark) -> bool {
+        let gap = title.bbox.x0 - self.bbox.x1;
+        title.bbox.x0 > self.bbox.x0 && gap <= TITLE_GAP * self.points() && self.takes(title)
+    }
+
+    /// Whether `next`, on the row below, goes on with this numbered title: past its number.
+    fn is_above(&self, next: &Mark) -> bool {
+        next.bbox.x0 > self.bbox.x0 + self.points() / 2.
+            && next.bbox.x0 < self.bbox.x1
+            && self.takes(next)
+    }
+}
+
+/// Joins a section number to its title, and the title to its next lines, where layout analysis
+/// took them apart.
+pub(crate) fn join_numbers(items: Vec<Item>, body: u32) -> Vec<Item> {
+    let mut items: Vec<Option<Item>> = items.into_iter().map(Some).collect();
+    let marks = items.iter().enumerate().filter_map(|(i, item)| {
+        let mark = Mark::new(item.as_ref()?, body).filter(|m| !m.is_numbered())?;
+        Some((mark.bbox.y0, i))
+    });
+    let mut parts: Vec<(f64, usize)> = marks.collect();
+    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for at in 0..items.len() {
+        while let Some(next) = next_part(&items, &parts, at, body) {
+            let part = items.get_mut(next).and_then(Option::take);
+            if let (Some(part), Some(Some(whole))) = (part, items.get_mut(at)) {
+                append(whole, part);
+            }
+        }
+    }
+    items.into_iter().flatten().collect()
+}
+
+/// The item that goes on where the numbered item `at` stops, among `parts` by their tops.
+fn next_part(
+    items: &[Option<Item>],
+    parts: &[(f64, usize)],
+    at: usize,
+    body: u32,
+) -> Option<usize> {
+    let whole = Mark::new(items.get(at)?.as_ref()?, body).filter(Mark::is_numbered)?;
+    let (top, reach) = match whole.is_label() {
+        true => (whole.bbox.y0, (whole.bbox.y1 - whole.bbox.y0) / 2.),
+        false => (whole.bbox.y1, whole.points() / 2.),
+    };
+    let from = parts.partition_point(|(y, _)| *y < top - reach);
+    let near = parts.iter().skip(from);
+    let near = near.take_while(|(y, _)| *y <= top + reach);
+    let marks = near.filter_map(|(_, i)| Some((*i, Mark::new(items.get(*i)?.as_ref()?, body)?)));
+    let found = marks.filter(|(_, m)| match whole.is_label() {
+        true => whole.is_beside(m),
+        false => whole.is_above(m),
+    });
+    let first = found.min_by(|(_, a), (_, b)| a.bbox.x0.total_cmp(&b.bbox.x0));
+    first.map(|(i, _)| i)
+}
+
+fn append(whole: &mut Item, part: Item) {
+    whole.bbox = whole.bbox.zip(part.bbox).map(|(a, b)| union(a, b));
+    let Kind::Text { text, lines, .. } = &mut whole.kind else {
+        return;
+    };
+    if let Kind::Text {
+        text: more,
+        lines: added,
+        ..
+    } = part.kind
+    {
+        // A number is on the first line of its title.
+        *lines = match number_depth(text) {
+            Some(_) => added,
+            None => *lines + added,
+        };
+        *text = join_lines([text.as_str(), more.as_str()]);
+    }
+}
+
 /// Takes the titles of a table's columns for plain text.
 pub(crate) fn clear_column_titles(items: &mut [Item]) {
     let row = |i: &Item| match (&i.kind, i.bbox) {
@@ -227,6 +382,33 @@ mod tests {
         ] {
             assert!(!is_bold_name(s), "{s}");
         }
+    }
+
+    #[test]
+    fn section_numbers() {
+        for (s, want) in [
+            ("3 A", Some(1)),
+            ("3. A", Some(1)),
+            ("3.2.1 A", Some(3)),
+            ("3.2.1. A", Some(3)),
+            ("A.1 B", Some(2)),
+            ("A. B", Some(1)),
+            ("12\u{a0}A", Some(1)),
+            ("2026 Report", None),
+            ("A dog", None),
+            ("3.1", None),
+            ("3.1 ", None),
+            ("28.4% of", None),
+            ("3..1 A", None),
+            (". A", None),
+            ("AB.1 C", None),
+            ("a.1 B", None),
+            ("", None),
+        ] {
+            assert_eq!(section_depth(s), want, "{s}");
+        }
+        assert_eq!(number_depth("7.6.4.4.10"), Some(5));
+        assert_eq!(number_depth("A"), None);
     }
 
     #[test]

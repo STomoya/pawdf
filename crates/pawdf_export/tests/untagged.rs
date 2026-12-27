@@ -370,3 +370,106 @@ fn turned_bold_text_is_no_heading() {
     let out = export(&[c, body(50, 670, 3)].concat());
     assert!(headings(&out).is_empty(), "{out:?}");
 }
+
+#[test]
+fn number_joins_its_title() {
+    let large = [t(14, 50, 700, "1"), t(14, 90, 700, "Introduction")].concat();
+    let bold = [tb(10, 50, 700, "1"), tb(10, 85, 700, "Introduction")].concat();
+    for c in [large, bold] {
+        let out = export(&[c, body(50, 600, 3)].concat());
+        assert_eq!(out.nodes[0], h(1, "1 Introduction"));
+        assert_eq!(out.nodes.len(), 2, "{out:?}");
+    }
+}
+
+#[test]
+fn numbers_join_only_a_title_beside_them() {
+    let bold = |x, y, s| tb(10, x, y, s);
+    for (c, want) in [
+        // A table's value beside a heading in the next column.
+        (
+            [bold(50, 700, "28.4"), bold(320, 700, "Results")],
+            "Results",
+        ),
+        (
+            [bold(50, 700, "2"), bold(85, 700, "5 Training")],
+            "5 Training",
+        ),
+        ([bold(50, 700, "2"), bold(85, 680, "Results")], "Results"),
+        ([bold(50, 700, "2"), bold(85, 720, "Results")], "Results"),
+        ([t(10, 50, 700, "2"), bold(85, 700, "Results")], "Results"),
+        ([t(14, 50, 700, "2"), bold(85, 700, "Results")], "Results"),
+        ([bold(50, 700, "Results"), bold(120, 700, "2")], "Results"),
+    ] {
+        let out = export(&[&c.concat(), &body(50, 600, 3)[..]].concat());
+        assert_eq!(headings(&out), [&h(1, want)], "{out:?}");
+    }
+}
+
+#[test]
+fn wrapped_numbered_title_is_one_heading() {
+    let c = [
+        tb(10, 50, 700, "3.1 A longer title that wraps"),
+        tb(10, 72, 688, "onto a line"),
+        body(50, 600, 3),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(
+        headings(&out),
+        [&h(1, "3.1 A longer title that wraps onto a line")]
+    );
+    assert_eq!(out.nodes.len(), 2, "{out:?}");
+}
+
+#[test]
+fn stacked_headings_stay_apart() {
+    for (x, y, second) in [
+        (50, 688, "3.1 Encoder"),
+        (72, 688, "3.1 Encoder"),
+        (72, 660, "Encoder"),
+        (400, 688, "Encoder"),
+        (20, 688, "Encoder"),
+    ] {
+        let c = [tb(10, 50, 700, "3 The model"), tb(10, x, y, second)].concat();
+        let text = headings(&export(&[c, body(50, 600, 3)].concat()))
+            .iter()
+            .map(|n| format!("{n:?}"))
+            .collect::<String>();
+        assert!(
+            !text.contains("model 3.1") && !text.contains("model Enc"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_title_of_more_than_three_lines_is_not_joined() {
+    let lines = (0..3).map(|i| tb(10, 72, 688 - 12 * i, "goes on"));
+    let c = [tb(10, 50, 700, "3.1 A longer title that wraps")]
+        .into_iter()
+        .chain(lines);
+    let out = export(&[c.collect(), body(50, 600, 3)].concat());
+    assert_eq!(headings(&out)[0], &h(1, "3.1 A longer title that wraps"));
+}
+
+#[test]
+fn number_takes_the_nearest_title() {
+    let c = [
+        tb(10, 50, 700, "1"),
+        tb(10, 68, 700, "If"),
+        tb(10, 95, 700, "Top"),
+    ];
+    let out = export(&[c.concat(), body(50, 600, 3)].concat());
+    assert_eq!(headings(&out)[0], &h(1, "1 If"), "{out:?}");
+}
+
+#[test]
+fn body_number_does_not_join() {
+    let c = [
+        t(10, 50, 700, "1"),
+        t(10, 85, 700, "apple"),
+        body(50, 600, 3),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(out.nodes[..2], [p("1"), p("apple")]);
+}
