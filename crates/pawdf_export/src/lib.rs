@@ -5,6 +5,7 @@
 mod draft;
 mod html;
 mod markdown;
+mod running;
 mod tagged;
 mod text;
 mod tree;
@@ -13,7 +14,7 @@ mod untagged;
 use std::fmt;
 
 use pawdf_layout::pdfminer::Params;
-use pawdf_reader::{Page, StructTree};
+use pawdf_reader::{Document, Page, StructTree};
 
 use draft::{Draft, Headings};
 
@@ -21,7 +22,7 @@ pub use html::html;
 pub use markdown::markdown;
 pub use tree::{Cell, Node, PageExport, Table};
 
-/// Settings for [`page`].
+/// Settings for [`page`] and [`document`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
     /// How glyphs are grouped into lines and blocks.
@@ -67,8 +68,32 @@ impl From<pawdf_layout::Error> for Error {
     }
 }
 
+/// Exports every page. On untagged pages, text repeated at the top or bottom of the pages and
+/// page numbers go to [`PageExport::removed`], and headings are ranked by the sizes used across the
+/// document. Recoveries made reading the structure tree are reported on the first page.
+pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Error> {
+    let tree = doc.structure_tree();
+    let mut drafts = Vec::with_capacity(doc.page_count());
+    for i in 0..doc.page_count() {
+        drafts.push(draft(&doc.page(i)?, &tree, options)?);
+    }
+    if let Some(first) = drafts.first_mut() {
+        first.diagnostics.splice(0..0, tree.diagnostics);
+    }
+    let removed = running::remove(&mut drafts);
+    let headings = Headings::new(&drafts);
+    let pages = drafts.into_iter().zip(removed);
+    Ok(pages
+        .map(|(d, removed)| PageExport {
+            removed,
+            ..d.finish(&headings)
+        })
+        .collect())
+}
+
 /// Exports one page. Headings are ranked by the sizes on this page alone, and running headers
-/// and footers stay in.
+/// and footers stay in. The document's structure tree is read on every call, so use [`document`]
+/// for many pages.
 pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
     let tree = page.document().structure_tree();
     let mut draft = draft(page, &tree, options)?;

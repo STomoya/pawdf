@@ -241,10 +241,7 @@ fn position(boxes: &[Option<Rect>], item: &Rect) -> usize {
         .min_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b)));
     match nearest {
         Some((i, b)) => i + usize::from(after(b)),
-        None => boxes()
-            .filter(|(_, b)| after(b))
-            .last()
-            .map_or(0, |(i, _)| i + 1),
+        None => boxes().rfind(|(_, b)| after(b)).map_or(0, |(i, _)| i + 1),
     }
 }
 

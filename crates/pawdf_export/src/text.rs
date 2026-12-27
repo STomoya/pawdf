@@ -76,6 +76,22 @@ pub(crate) fn marker(label: &str) -> Option<bool> {
     }
 }
 
+/// Whether `s` is only a page number: `12`, `- 12 -`, `Page 12`, `12 of 40`, `xii`.
+pub(crate) fn is_page_number(s: &str) -> bool {
+    let lower = s.to_lowercase();
+    let core = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    let bare = ["page ", "p."].iter().find_map(|p| core.strip_prefix(p));
+    let core = bare.unwrap_or(core);
+    let (number, count) = match core.split_once(" of ").or_else(|| core.split_once('/')) {
+        Some((number, count)) => (number, Some(count)),
+        None => (core, None),
+    };
+    [Some(number), count].into_iter().flatten().all(|n| {
+        let n = n.trim();
+        !n.is_empty() && (n.chars().all(char::is_numeric) || is_roman(n))
+    })
+}
+
 /// Whether `s` is a roman numeral below 400 as normally written, in one case.
 pub(crate) fn is_roman(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
@@ -111,6 +127,38 @@ mod tests {
         }
         for label in ["Article 5", "API", "civil", "第1条"] {
             assert_eq!(marker(label), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn page_numbers() {
+        for s in [
+            "12",
+            "- 12 -",
+            "– 3 –",
+            "Page 12",
+            "p. 4",
+            "12 of 40",
+            "12/40",
+            "Page 3 of 9",
+            "iv",
+            "XII",
+            "１２",
+        ] {
+            assert!(is_page_number(s), "{s}");
+        }
+        for s in [
+            "",
+            "Chapter 2",
+            "12 apples",
+            "civil",
+            "iiii",
+            "1.2",
+            "-",
+            "page",
+            "of 4",
+        ] {
+            assert!(!is_page_number(s), "{s}");
         }
     }
 
