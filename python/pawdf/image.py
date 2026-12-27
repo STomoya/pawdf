@@ -11,7 +11,8 @@ from a rendered page instead, for example with pypdfium2 and the ``data-bbox`` o
 from __future__ import annotations
 
 import io
-from typing import TYPE_CHECKING
+
+from pawdf._core import Image, SoftMask
 
 try:
     from PIL import Image as PILImage
@@ -19,9 +20,6 @@ try:
 except ImportError as e:
     msg = 'pawdf.image needs Pillow; install it with: pip install pawdf[image]'
     raise ImportError(msg) from e
-
-if TYPE_CHECKING:
-    from pawdf._core import Image, SoftMask
 
 __all__ = ['to_pil']
 
@@ -38,6 +36,9 @@ def to_pil(image: Image) -> PILImage.Image:
     and ``'RGBA'`` for the rest; a mask of another size is resized to the image. ``/Decode`` is
     applied. Colors are not managed: calibrated and ICC-based spaces are read as plain gray, RGB
     or CMYK. Missing samples are zeros.
+
+    A ``/Mask`` (color key or stencil) and the opacity inside a JPEG 2000 file are not applied, as
+    ``Image`` does not have them.
 
     Args:
         image: An image from ``PageContent.images``.
@@ -81,8 +82,13 @@ def _open(image: Image | SoftMask, components: int) -> PILImage.Image:
         return ImageChops.invert(out) if out.mode == 'CMYK' else _loaded(out)
     if image.kind == 'jpx':
         out = _loaded(PILImage.open(io.BytesIO(image.data), formats=['JPEG2000']))
-        # Pillow's own conversion clips instead of scaling.
-        return PILImage.frombytes('L', out.size, out.tobytes()[1::2]) if out.mode == 'I;16' else out
+        if out.mode == 'I;16':  # Pillow's own conversion clips instead of scaling.
+            return PILImage.frombytes('L', out.size, out.tobytes()[1::2])
+        if out.mode == 'RGBA' and components == 4:  # noqa: PLR2004
+            return PILImage.frombytes('CMYK', out.size, out.tobytes())
+        # shortcut: opacity in the file is dropped, right for the default /SMaskInData 0; use it once the reader
+        # exposes that entry.
+        return out.convert(out.mode[:-1]) if out.mode in {'LA', 'RGBA'} else out
     msg = f'unsupported image data: {image.kind}'
     raise ValueError(msg)
 
@@ -109,8 +115,6 @@ def _samples(image: Image | SoftMask, components: int) -> PILImage.Image:
 
 
 def _decoded(out: PILImage.Image, image: Image | SoftMask) -> PILImage.Image:
-    if image.kind == 'jpx':  # §7.4.9: /Decode does not apply.
-        return out
     bands = len(out.getbands())
     pairs = _decode_pairs(image, bands) or [(0.0, 1.0)] * bands
     return out.point([v for lo, hi in pairs for v in _table(image, lo * 255, hi * 255, 255)])
@@ -119,7 +123,7 @@ def _decoded(out: PILImage.Image, image: Image | SoftMask) -> PILImage.Image:
 def _palette(out: PILImage.Image, image: Image, indexed: tuple[str, int, bytes]) -> PILImage.Image:
     base, last, lookup = indexed
     top = _top(image)
-    [(lo, hi)] = (image.kind != 'jpx' and _decode_pairs(image, 1)) or [(0.0, float(top))]
+    [(lo, hi)] = _decode_pairs(image, 1) or [(0.0, float(top))]
     out = PILImage.frombytes('P', out.size, out.tobytes().translate(bytes(_table(image, lo, hi, last))))
     colors = PILImage.frombytes(_MODES[_COMPONENTS[base]], (last + 1, 1), lookup)
     out.putpalette(colors.convert('RGB').tobytes())
@@ -128,6 +132,9 @@ def _palette(out: PILImage.Image, image: Image, indexed: tuple[str, int, bytes])
 
 def _decode_pairs(image: Image | SoftMask, bands: int) -> list[tuple[float, float]] | None:
     decode = image.decode
+    # §7.4.9: it does not apply to a JPEG 2000 file whose own color space is used, stencils aside.
+    if isinstance(image, Image) and image.kind == 'jpx' and image.color_space is None and not image.image_mask:
+        return None
     if decode is None or len(decode) != 2 * bands:
         return None
     return list(zip(decode[::2], decode[1::2], strict=True))

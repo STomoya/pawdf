@@ -174,7 +174,7 @@ def test_jpeg() -> None:
 
 
 def test_jpx() -> None:
-    """JPEG 2000 files are opened as they are, and ``/Decode`` does not apply to them."""
+    """Without a color space the file says its own, and ``/Decode`` does not apply (§7.4.9)."""
     source = Image.new('RGB', (16, 16), (200, 100, 50))
     data = _file(source, 'JPEG2000')
     image = to_pil(_image(data, (16, 16), None, extra=b'/Filter /JPXDecode /Decode [1 0 1 0 1 0]'))
@@ -186,6 +186,35 @@ def test_deep_jpx() -> None:
     data = _file(Image.new('I;16', (16, 16), 0x1234), 'JPEG2000')
     image = to_pil(_image(data, (16, 16), GRAY, extra=b'/Filter /JPXDecode'))
     assert (image.mode, image.getpixel((3, 3))) == ('L', 0x12)
+
+
+def test_jpx_reads_samples_in_the_declared_space() -> None:
+    """The PDF's color space wins over the file's (§7.4.9): four components need not be RGBA."""
+    # Without the JP2 header nothing says what the components are, and old Pillow cannot write CMYK.
+    data = _file(Image.new('RGBA', (16, 16), (200, 10, 20, 30)), 'JPEG2000', no_jp2=True)
+    image = to_pil(_image(data, (16, 16), CMYK, extra=b'/Filter /JPXDecode'))
+    assert (image.mode, image.getpixel((3, 3))) == ('CMYK', (200, 10, 20, 30))
+
+
+@pytest.mark.parametrize('space', [None, RGB])
+def test_jpx_opacity_is_ignored(space: bytes | None) -> None:
+    """Opacity inside the file counts only when ``/SMaskInData`` says so, and by default it does not."""
+    data = _file(Image.new('RGBA', (16, 16), (200, 100, 50, 0)), 'JPEG2000')
+    image = to_pil(_image(data, (16, 16), space, extra=b'/Filter /JPXDecode'))
+    assert (image.mode, image.getpixel((3, 3))) == ('RGB', (200, 100, 50))
+
+
+def test_jpx_decode() -> None:
+    """``/Decode`` applies to JPEG 2000 data in a declared space, to a stencil and to a soft mask."""
+    jpx = b'/Filter /JPXDecode /Decode [1 0] '
+    data = _file(Image.new('L', (16, 16), 40), 'JPEG2000')
+    image = to_pil(_image(data, (16, 16), GRAY, extra=jpx))
+    assert (image.mode, image.getpixel((3, 3))) == ('L', 215)
+    mask = to_pil(_image(bytes(256), (16, 16), mask=_mask(data, (16, 16), jpx)))
+    assert mask.getpixel((3, 3)) == (0, 215)
+    white = _file(Image.new('L', (16, 16), 255), 'JPEG2000')
+    stencil = to_pil(_image(white, (16, 16), None, 1, jpx + b'/ImageMask true'))
+    assert (stencil.mode, stencil.getpixel((3, 3))) == ('1', 0)
 
 
 @pytest.mark.parametrize(
