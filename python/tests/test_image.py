@@ -163,6 +163,20 @@ def test_soft_mask_of_another_size() -> None:
     assert (alpha.getpixel((0, 0)), alpha.getpixel((3, 3))) == (0, 255)
 
 
+def test_soft_mask_larger_than_its_image() -> None:
+    """The image is enlarged, as the mask can hold the shape of text over a plain color."""
+    checkers = bytes([0, 255, 255, 0])
+    image = to_pil(_image(b'\x01\x02\x03', (1, 1), RGB, mask=_mask(checkers, (2, 2))))
+    assert (image.mode, image.size) == ('RGBA', (2, 2))
+    assert _pixels(image) == [(1, 2, 3, a) for a in checkers]
+
+
+def test_soft_mask_across_its_image() -> None:
+    """The result has the size of one of the two, so a long and a tall one do not multiply."""
+    image = to_pil(_image(bytes(8), (8, 1), mask=_mask(bytes(4), (1, 4))))
+    assert image.size == (8, 1)
+
+
 def test_jpeg() -> None:
     """JPEG samples come out as the PDF means them: Pillow inverts CMYK ones, a PDF does not."""
     dct = b'/Filter /DCTDecode '

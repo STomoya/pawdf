@@ -11,6 +11,7 @@ from a rendered page instead, for example with pypdfium2 and the ``data-bbox`` o
 from __future__ import annotations
 
 import io
+import math
 
 from pawdf._core import Image, SoftMask
 
@@ -35,7 +36,8 @@ def to_pil(image: Image) -> PILImage.Image:
 
     The mode follows the image: ``'L'``, ``'RGB'``, ``'CMYK'``, ``'P'`` for indexed images, ``'1'``
     for stencil masks, which are black where they paint. With a soft mask it is ``'LA'`` for gray
-    and ``'RGBA'`` for the rest; a mask of another size is resized to the image. ``/Decode`` is
+    and ``'RGBA'`` for the rest; if their sizes differ, the one with
+    fewer pixels is resized to the other. ``/Decode`` is
     applied. Colors are not managed: calibrated and ICC-based spaces are read as plain gray, RGB
     or CMYK. Missing samples are zeros.
 
@@ -71,7 +73,10 @@ def to_pil(image: Image) -> PILImage.Image:
         alpha = _decoded(_open(image.smask, 1), image.smask).convert('L')
         if out.mode not in {'L', 'LA'}:
             out = out.convert('RGB')
-        out.putalpha(alpha if alpha.size == out.size else alpha.resize(out.size))
+        # One of the two sizes, as the larger width with the larger height could be over Pillow's limit.
+        size = max(out.size, alpha.size, key=math.prod)
+        out = out.resize(size)
+        out.putalpha(alpha.resize(size))
     return out
 
 
