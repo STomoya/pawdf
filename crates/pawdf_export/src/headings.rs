@@ -108,13 +108,15 @@ pub(crate) fn keep_sentences(lines: &mut [SetLine]) {
     }
     let mut start = 0;
     while start < lines.len() {
-        let run = lines.iter().skip(start).take_while(|l| l.is_bold()).count();
+        let rest = lines.get(start..).unwrap_or_default();
+        let alike = |l: &&SetLine| l.is_bold() && rest.first().is_some_and(|f| f.style == l.style);
+        let run = rest.iter().take_while(alike).count();
         if run > 0 && is_text(lines, start, start + run) {
             for l in lines.iter_mut().skip(start).take(run) {
                 l.style = Style::Plain;
             }
         }
-        start += run + 1;
+        start += run.max(1);
     }
 }
 
@@ -134,7 +136,8 @@ fn is_text(lines: &[SetLine], start: usize, end: usize) -> bool {
     if lines.get(start).is_some_and(numbered) {
         return false;
     }
-    lines.get(end).is_some_and(|after| {
+    let after = lines.get(end).filter(|l| !l.is_bold());
+    after.is_some_and(|after| {
         let mut text = after.line.text.trim_start().chars();
         after.starts_bold || text.next().is_some_and(char::is_lowercase)
     })
@@ -334,7 +337,7 @@ fn is_bold_name(name: &str) -> bool {
     // `Medium`, `Academico` and `Blackadder` are not bold.
     let word = |w: &str| {
         let mut ends = lower.match_indices(w).map(|(i, _)| i + w.len());
-        ends.any(|end| !lower_at(name, end))
+        ends.any(|end| !goes_on(name, end))
     };
     ["bold", "cmbx", "-w6", "-w7", "-w8", "-w9"]
         .iter()
@@ -342,9 +345,14 @@ fn is_bold_name(name: &str) -> bool {
         || ["black", "heavy", "demi", "medi"].iter().any(|w| word(w))
 }
 
-fn lower_at(name: &str, at: usize) -> bool {
-    let rest = name.get(at..).unwrap_or_default();
-    rest.starts_with(|c: char| c.is_lowercase())
+/// Whether the word that ends at `at` is only a part of one: the next letter is of the same case.
+fn goes_on(name: &str, at: usize) -> bool {
+    let name = name.as_bytes();
+    let (Some(last), Some(next)) = (at.checked_sub(1).and_then(|i| name.get(i)), name.get(at))
+    else {
+        return false;
+    };
+    next.is_ascii_alphabetic() && last.is_ascii_uppercase() == next.is_ascii_uppercase()
 }
 
 /// How many parts a section number has.
@@ -516,9 +524,11 @@ fn next_part(
         let from = edges.partition_point(|x| *x < m.bbox.x0 - reach);
         edges.get(from).is_some_and(|x| *x <= m.bbox.x0 + reach)
     };
+    // Else the number is in the margin.
+    let in_column = edges.first().is_some_and(|x| *x < whole.bbox.x0);
     let found = marks.filter(|(_, m)| match whole.is_label() {
         // A table's value can end right before a heading of the next column.
-        true => whole.is_beside(m) && (starts_column(&whole) || !starts_column(m)),
+        true => whole.is_beside(m) && (!in_column || starts_column(&whole) || !starts_column(m)),
         false => whole.is_above(m),
     });
     let first = found.min_by(|(_, a), (_, b)| a.bbox.x0.total_cmp(&b.bbox.x0));
@@ -626,6 +636,8 @@ mod tests {
         }
         for s in [
             "YuGothic-Medium",
+            "HELVETICA-MEDIUM",
+            "ACADEMICO",
             "HiraginoSans-W3",
             "CMR10",
             "BOLDAA+CMR10",

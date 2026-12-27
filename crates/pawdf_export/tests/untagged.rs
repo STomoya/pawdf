@@ -742,3 +742,28 @@ fn small_labels_beside_a_heading_are_no_column_titles() {
     let out = export(&c.concat());
     assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
 }
+
+#[test]
+fn number_in_the_margin_joins_its_title() {
+    let text = "plain body text that goes on";
+    let lines: String = (0..6).map(|i| t(10, 90, 680 - 12 * i, text)).collect();
+    let c = [tb(10, 50, 700, "3.1"), tb(10, 90, 700, "Encoder"), lines];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "3.1 Encoder")], "{out:?}");
+}
+
+#[test]
+fn bold_lines_of_two_sizes_are_told_apart() {
+    let with = |n: u32, first: &str| {
+        let lines = (0..n).map(|i| match i {
+            0 => tb(10, 50, 688, first),
+            _ => tb(10, 50, 688 - 12 * i, "Never touch the tray"),
+        });
+        let c = [tb(11, 50, 700, "Safety"), lines.collect(), body(50, 500, 6)];
+        let out = export(&c.concat());
+        headings(&out).into_iter().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(with(3, "Never touch it")[0], h(1, "Safety"));
+    assert_eq!(with(4, "Never touch it"), [h(1, "Safety")]);
+    assert_eq!(with(1, "in all rooms")[0], h(1, "Safety"));
+}
