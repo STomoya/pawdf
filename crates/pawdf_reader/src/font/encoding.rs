@@ -14,10 +14,10 @@ pub(crate) fn glyph_unicode(name: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Unicode for the glyph that a simple font draws for `code`.
-pub(crate) fn code_unicode(code: u8, name: &str) -> Option<String> {
-    // TeX names the glyphs of a bitmap font after their codes, `a101`. Those are Dingbats names
-    // too, but of other codes. TeX's encodings are ASCII, but for a few symbols.
+/// Unicode for the glyph that a Type 3 font draws for `code`.
+pub(crate) fn type3_unicode(code: u8, name: &str) -> Option<String> {
+    // TeX names the glyphs of a bitmap font after their codes: `a101`, which is a Dingbats name
+    // too. Its encodings are ASCII, but for a few symbols.
     if name.strip_prefix('a').and_then(|n| n.parse().ok()) == Some(code) {
         return matches!(code, b' '..=b'~').then(|| char::from(code).to_string());
     }

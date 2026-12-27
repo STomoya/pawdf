@@ -17,7 +17,7 @@ use crate::document::numbers;
 use crate::geom::Matrix;
 use crate::model::{FontInfo, FontKind, WritingMode};
 use cid::{Cid, Vertical, load_type0};
-use encoding::{cff_builtin, code_unicode, glyph_unicode, type1_builtin};
+use encoding::{cff_builtin, glyph_unicode, type1_builtin, type3_unicode};
 
 pub(crate) const GLYPH_SCALE: Matrix = Matrix {
     a: 0.001,
@@ -372,7 +372,10 @@ pub(crate) fn load_font(
                 })
                 .or_else(|| {
                     let name = names.get(usize::from(code))?.as_deref()?;
-                    code_unicode(code, name)
+                    match kind {
+                        FontKind::Type3 => type3_unicode(code, name),
+                        _ => glyph_unicode(name),
+                    }
                 })
         })
         .collect();
@@ -757,10 +760,13 @@ mod tests {
     }
 
     #[test]
-    fn no_dingbat_is_named_after_its_code() {
-        let names = encoding_names(BaseEncoding::ZapfDingbats);
-        let named = |(code, name): (usize, &Option<&str>)| *name == Some(&*format!("a{code}"));
-        assert_eq!(names.iter().enumerate().position(named), None);
+    fn renumbered_dingbats() {
+        let (f, _) = load(&[(
+            5,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [1 /a1 35 /a35] >> >>",
+        )]);
+        assert_eq!(text(&f, 1).as_deref(), Some("\u{2701}"));
+        assert_eq!(text(&f, 35).as_deref(), Some("\u{2605}"));
     }
 
     #[test]
