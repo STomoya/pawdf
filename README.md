@@ -16,6 +16,29 @@ for page in export.markdown(pawdf.open('report.pdf')):
 Pictures are written as references, such as `![A cat](pawdf:image/0)` for
 `page.content().images[0]`. See the module's docstring for their form in HTML.
 
+`pawdf.image.to_pil` turns an image into a [Pillow](https://pillow.readthedocs.io) one, for example
+for a model that reads pictures. It needs the optional extra: `pip install pawdf[image]`. It raises
+`ValueError` for what Pillow cannot show, such as the CCITT and JBIG2 images of many scanned PDFs.
+
+```python
+import re
+
+import pawdf
+from pawdf import export
+from pawdf.image import to_pil
+
+doc = pawdf.open('report.pdf')
+for number, page in enumerate(export.markdown(doc)):
+    images = doc[number].content().images
+    for index in re.findall(r'\]\(pawdf:image/(\d+)\)', page.text):
+        try:
+            picture = to_pil(images[int(index)])
+        except ValueError as e:
+            print(f'page {number}, image {index}: {e}')
+            continue
+        picture.convert('RGBA').save(f'{number}-{index}.png')
+```
+
 ## Concurrency
 
 **Use threads.** One `Document` can be shared by any number of threads. Opening a file,

@@ -10,6 +10,10 @@ dependencies = []
 
 dynamic = ["version"]
 
+[project.optional-dependencies]
+# For pawdf.image; never a runtime dependency.
+image = ["pillow>=11.0"]
+
 
 [tool.maturin]
 module-name = "pawdf._core"
@@ -35,6 +39,7 @@ build-backend = "maturin"
 
 [dependency-groups]
 dev = [
+    "pillow>=11.0",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.16.0",

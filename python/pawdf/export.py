@@ -8,8 +8,9 @@ headings are told by their font size and tables by their ruling lines, and lists
 list label stays in the text unless the list's own number or bullet stands for it.
 
 Pictures are referenced, not included. ``<img data-index="1">`` in HTML and
-``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``. A figure drawn
-without an image has no index: ``pawdf:figure`` in Markdown. In HTML, ``data-bbox="x0 y0 x1 y1"``
+``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``, which
+``pawdf.image.to_pil`` turns into a Pillow image. A figure drawn without an image
+has no index: ``pawdf:figure`` in Markdown. In HTML, ``data-bbox="x0 y0 x1 y1"``
 is the picture's place on the page in display space (see ``Page.display_matrix``), for cropping it
 from a rendered page.
 """

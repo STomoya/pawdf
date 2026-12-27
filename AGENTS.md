@@ -17,6 +17,7 @@ python/  # Python packages.
 python/pawdf/  # Python binding.
 python/pawdf/_core.pyi  # Hand-written stubs for the native module.
 python/pawdf/export.py  # Re-exports of the export functions and types.
+python/pawdf/image.py  # Images as Pillow images. The only module that needs Pillow.
 python/pawdf/layout.py  # Re-exports of the layout functions and types.
 python/tests/  # pytest codes.
 python/validation/  # Comparison scripts against pdfium and pdfminer.six.
@@ -90,7 +91,7 @@ cargo +nightly fuzz run <target>
 - Errors are typed per-crate enums. Carry byte-offset context where a position exists.
 - Keep dependencies minimal. Ask before adding any new crate (Rust or Python). Already approved:
   - Rust: `miniz_oxide`, `ttf-parser`, `pyo3`, and RustCrypto `md-5`, `sha2`, `aes`, `cbc`, `rc4`, plus `stringprep`, plus `serde` and `postcard` 1.x (only behind the optional `serde` feature; `postcard` only in `pawdf_pyo3`, dev-dependencies and fuzz).
-  - Python: the `validation` group (`pdfminer.six` pinned, `pypdfium2`). Validation only, never a runtime dependency.
+  - Python: the `validation` group (`pdfminer.six` pinned, `pypdfium2`). Validation only, never a runtime dependency. `pillow`, only as the optional `image` extra and in the `dev` group.
 - Edition 2024, latest stable toolchain. No MSRV guarantee before 1.0.
 - Before 1.0, break APIs freely: no deprecation shims or back-compat code. Update callers instead.
 - Write rustdoc on `pub` items. Internals get comments only for non-obvious "why".
