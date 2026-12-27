@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 import pytest
 
 import pawdf
-from pawdf import _core, layout
+from pawdf import _core, export, layout
 from tests.test_document import FONT_RES, _pdf
 from tests.test_encryption import _r5_pdf
 
@@ -173,6 +173,7 @@ def _builders() -> dict[str, Callable[[], object]]:
         'Table': lambda: first(tables().tables),
         'Cell': lambda: first(first(tables().tables).cells),
         'Tables': tables,
+        'ExportPage': lambda: first(export.html(pawdf.Document(_pdf(b'Q ' + _CONTENT, FONT_RES)))),
         'Permissions': lambda: encryption().permissions,
         'Encryption': encryption,
     }

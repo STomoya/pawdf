@@ -1,5 +1,21 @@
 # pawdf
 
+## Export
+
+`pawdf.export` turns a PDF into HTML or Markdown, one result per page, with headings, lists and
+tables. Running headers, footers and page numbers are left out and listed in `removed`:
+
+```python
+import pawdf
+from pawdf import export
+
+for page in export.markdown(pawdf.open('report.pdf')):
+    print(page.text, page.removed)
+```
+
+Pictures are written as references, such as `![A cat](pawdf:image/0)` for
+`page.content().images[0]`. See the module's docstring for their form in HTML.
+
 ## Concurrency
 
 **Use threads.** One `Document` can be shared by any number of threads. Opening a file,

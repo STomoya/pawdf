@@ -1047,3 +1047,155 @@ def layout_tables_borderless(
             outside [-1, 1].
         OverflowError: If a word count is negative.
     """
+
+class ExportPage:
+    """One exported page. ``str(page)`` is its ``text``."""
+
+    @property
+    def text(self) -> str:
+        """The page as HTML or Markdown; empty for a page without content."""
+    @property
+    def removed(self) -> list[str]:
+        """Text left out as a running header, footer or page number, in page order. Always empty
+        from ``html_page`` and ``markdown_page``. Headers a tagged PDF marks as artifacts are left
+        out without being listed.
+        """
+    @property
+    def diagnostics(self) -> list[Diagnostic]:
+        """Recoveries made while reading and analyzing the page. Those made reading the document's
+        structure tree come first, on the first page only when the whole document was exported.
+        """
+
+def export_html(
+    doc: Document,
+    *,
+    line_overlap: float = 0.5,
+    char_margin: float = 2.0,
+    line_margin: float = 0.5,
+    word_margin: float = 0.1,
+    boxes_flow: float | None = 0.5,
+    detect_vertical: bool = False,
+) -> list[ExportPage]:
+    """Export every page of a document to HTML, without running headers and footers.
+
+    Each page is a fragment with one block element per line: ``<h1>`` to ``<h6>``, ``<p>``, ``<ul>``,
+    ``<ol>``, ``<table>`` and ``<img>``.
+
+    On untagged pages, text repeated at the top or bottom of at least three pages and half of them
+    is left out, as are page numbers, and headings are ranked by the font sizes used across the
+    document. Releases the GIL while reading and analyzing.
+
+    Args:
+        doc: The document.
+        line_overlap: As for ``pawdf.layout.pdfminer``, like the other settings.
+        char_margin: See ``pawdf.layout.pdfminer``.
+        line_margin: See ``pawdf.layout.pdfminer``.
+        word_margin: See ``pawdf.layout.pdfminer``.
+        boxes_flow: See ``pawdf.layout.pdfminer``.
+        detect_vertical: See ``pawdf.layout.pdfminer``.
+
+    Returns:
+        One result per page.
+
+    Raises:
+        ValueError: If a setting is not finite, or ``boxes_flow`` is outside [-1, 1].
+    """
+
+def export_html_page(
+    page: Page,
+    *,
+    line_overlap: float = 0.5,
+    char_margin: float = 2.0,
+    line_margin: float = 0.5,
+    word_margin: float = 0.1,
+    boxes_flow: float | None = 0.5,
+    detect_vertical: bool = False,
+) -> ExportPage:
+    """Export one page to HTML, as ``export_html`` does, keeping headers and footers.
+
+    Headings are ranked by the font sizes on this page alone. The document's structure tree is read
+    on every call, so export the whole document when most of its pages are needed. Releases the GIL
+    while reading and analyzing.
+
+    Args:
+        page: The page.
+        line_overlap: As for ``pawdf.layout.pdfminer``, like the other settings.
+        char_margin: See ``pawdf.layout.pdfminer``.
+        line_margin: See ``pawdf.layout.pdfminer``.
+        word_margin: See ``pawdf.layout.pdfminer``.
+        boxes_flow: See ``pawdf.layout.pdfminer``.
+        detect_vertical: See ``pawdf.layout.pdfminer``.
+
+    Returns:
+        The exported page.
+
+    Raises:
+        ValueError: If a setting is not finite, or ``boxes_flow`` is outside [-1, 1].
+    """
+
+def export_markdown(
+    doc: Document,
+    *,
+    line_overlap: float = 0.5,
+    char_margin: float = 2.0,
+    line_margin: float = 0.5,
+    word_margin: float = 0.1,
+    boxes_flow: float | None = 0.5,
+    detect_vertical: bool = False,
+) -> list[ExportPage]:
+    """Export every page of a document to Markdown, without running headers and footers.
+
+    Each page is GitHub-flavored Markdown. A table with spans, or with header cells below its first
+    row, is written as HTML.
+
+    On untagged pages, text repeated at the top or bottom of at least three pages and half of them
+    is left out, as are page numbers, and headings are ranked by the font sizes used across the
+    document. Releases the GIL while reading and analyzing.
+
+    Args:
+        doc: The document.
+        line_overlap: As for ``pawdf.layout.pdfminer``, like the other settings.
+        char_margin: See ``pawdf.layout.pdfminer``.
+        line_margin: See ``pawdf.layout.pdfminer``.
+        word_margin: See ``pawdf.layout.pdfminer``.
+        boxes_flow: See ``pawdf.layout.pdfminer``.
+        detect_vertical: See ``pawdf.layout.pdfminer``.
+
+    Returns:
+        One result per page.
+
+    Raises:
+        ValueError: If a setting is not finite, or ``boxes_flow`` is outside [-1, 1].
+    """
+
+def export_markdown_page(
+    page: Page,
+    *,
+    line_overlap: float = 0.5,
+    char_margin: float = 2.0,
+    line_margin: float = 0.5,
+    word_margin: float = 0.1,
+    boxes_flow: float | None = 0.5,
+    detect_vertical: bool = False,
+) -> ExportPage:
+    """Export one page to Markdown, as ``export_markdown`` does, keeping headers and footers.
+
+    Headings are ranked by the font sizes on this page alone. The document's structure tree is read
+    on every call, so export the whole document when most of its pages are needed. Releases the GIL
+    while reading and analyzing.
+
+    Args:
+        page: The page.
+        line_overlap: As for ``pawdf.layout.pdfminer``, like the other settings.
+        char_margin: See ``pawdf.layout.pdfminer``.
+        line_margin: See ``pawdf.layout.pdfminer``.
+        word_margin: See ``pawdf.layout.pdfminer``.
+        boxes_flow: See ``pawdf.layout.pdfminer``.
+        detect_vertical: See ``pawdf.layout.pdfminer``.
+
+    Returns:
+        The exported page.
+
+    Raises:
+        ValueError: If a setting is not finite, or ``boxes_flow`` is outside [-1, 1].
+    """

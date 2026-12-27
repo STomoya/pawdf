@@ -1,0 +1,30 @@
+"""Export to HTML or Markdown, for feeding text to other programs such as a search index.
+
+``html`` and ``markdown`` export a whole document, one result per page, without running headers,
+footers and page numbers. ``html_page`` and ``markdown_page`` export one page as it is.
+
+A tagged PDF's headings, lists, tables and figures come from its structure tree. On other pages,
+headings are told by their font size and tables by their ruling lines, and lists stay plain text.
+
+Pictures are referenced, not included. ``<img data-index="1">`` in HTML and
+``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``. A figure drawn
+without an image has no index: ``pawdf:figure`` in Markdown. In HTML, ``data-bbox="x0 y0 x1 y1"``
+is the picture's place on the page in display space (see ``Page.display_matrix``), for cropping it
+from a rendered page.
+"""
+
+from __future__ import annotations
+
+from pawdf._core import ExportPage
+from pawdf._core import export_html as html
+from pawdf._core import export_html_page as html_page
+from pawdf._core import export_markdown as markdown
+from pawdf._core import export_markdown_page as markdown_page
+
+__all__ = [
+    'ExportPage',
+    'html',
+    'html_page',
+    'markdown',
+    'markdown_page',
+]

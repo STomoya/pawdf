@@ -1,0 +1,85 @@
+"""Tests for the export binding."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+import pawdf
+from pawdf import export
+from tests.test_document import FONT_RES, _pdf
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_CONTENT = b'BT /F1 24 Tf 50 740 Td (Big & bold) Tj ET BT /F1 10 Tf 50 650 Td (a line of body text) Tj ET'
+_HTML = '<h1>Big &amp; bold</h1>\n<p>a line of body text</p>'
+_MARKDOWN = '# Big & bold\n\na line of body text'
+
+
+def _doc(content: bytes = _CONTENT) -> pawdf.Document:
+    return pawdf.Document(_pdf(content, FONT_RES))
+
+
+@pytest.mark.parametrize(
+    ('whole', 'single', 'text'),
+    [
+        (export.html, export.html_page, _HTML),
+        (export.markdown, export.markdown_page, _MARKDOWN),
+    ],
+)
+def test_formats(
+    whole: Callable[[pawdf.Document], list[export.ExportPage]],
+    single: Callable[[pawdf.Page], export.ExportPage],
+    text: str,
+) -> None:
+    """Both formats export a document and a single page."""
+    doc = _doc()
+    [page] = whole(doc)
+    assert page.text == str(page) == text
+    assert page.removed == page.diagnostics == []
+    assert repr(page).startswith('ExportPage(')
+    assert single(doc[0]).text == text
+
+
+def test_page_numbers_are_removed_from_documents_only() -> None:
+    """A document export drops page numbers and says so; a page export keeps them."""
+    doc = _doc(_CONTENT + b' BT /F1 10 Tf 300 20 Td (- 7 -) Tj ET')
+    [page] = export.html(doc)
+    assert (page.text, page.removed) == (_HTML, ['- 7 -'])
+    single = export.html_page(doc[0])
+    assert single.text.endswith('<p>- 7 -</p>')
+    assert single.removed == []
+
+
+def test_diagnostics() -> None:
+    """Recoveries made while reading the page are passed on."""
+    assert export.html_page(_doc(b'Q')[0]).diagnostics[0].kind == 'unbalanced_restore'
+
+
+def test_settings() -> None:
+    """Settings reach layout analysis, are checked, and are keyword-only."""
+    untyped: Any = export.html
+    doc = _doc(b'BT /F1 10 Tf 50 650 Td (a) Tj 8 0 Td (b) Tj ET')
+    assert export.markdown(doc)[0].text == 'a b'
+    assert export.markdown(doc, word_margin=0)[0].text == 'ab'
+    with pytest.raises(ValueError, match='boxes_flow'):
+        export.html(doc, boxes_flow=2.0)
+    with pytest.raises(TypeError):
+        untyped(doc, 0.5)
+
+
+def test_page_content_is_refused() -> None:
+    """Page content alone lacks the document's structure tree."""
+    untyped: Any = export.html_page
+    with pytest.raises(TypeError):
+        untyped(_doc()[0].content())
+
+
+def test_threads_share_a_document() -> None:
+    """Pages of one document export the same from many threads."""
+    page = _doc()[0]
+    with ThreadPoolExecutor(8) as pool:
+        assert {x.text for x in pool.map(export.html_page, [page] * 200)} == {_HTML}

@@ -16,6 +16,7 @@ fuzz/  # cargo-fuzz targets. Outside the workspace, needs nightly. See fuzz/READ
 python/  # Python packages.
 python/pawdf/  # Python binding.
 python/pawdf/_core.pyi  # Hand-written stubs for the native module.
+python/pawdf/export.py  # Re-exports of the export functions and types.
 python/pawdf/layout.py  # Re-exports of the layout functions and types.
 python/tests/  # pytest codes.
 python/validation/  # Comparison scripts against pdfium and pdfminer.six.
