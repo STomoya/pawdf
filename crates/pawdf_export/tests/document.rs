@@ -257,3 +257,44 @@ fn bold_running_headers_are_removed() {
         assert_eq!(page.nodes.len(), 1, "{:?}", page.nodes);
     }
 }
+
+#[test]
+fn bold_header_of_a_few_pages_is_no_heading() {
+    let with = |found: [usize; 3], y| {
+        let line = |i| match found.contains(&i) {
+            true => vec![tb(10, 50, y, "Annex rules")],
+            false => vec![],
+        };
+        let contents: Vec<Vec<String>> = (0..12).map(line).collect();
+        levels(&headed(
+            &contents.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        ))
+    };
+    assert_eq!(with([1, 3, 5], 750), []);
+    // Titles that happen to open pages far apart, and titles further down.
+    assert_eq!(with([1, 5, 9], 750).len(), 3);
+    assert_eq!(with([1, 3, 6], 750).len(), 3);
+    assert_eq!(with([1, 3, 5], 600).len(), 3);
+}
+
+#[test]
+fn large_bold_titles_on_nearby_pages_keep_their_look() {
+    let title = [tb(18, 50, 750, "Chart")];
+    let other = [t(18, 50, 600, "Regular")];
+    let pages: Vec<&[String]> = (0..12)
+        .map(|i| if i < 3 { &title[..] } else { &other })
+        .collect();
+    let out = levels(&headed(&pages));
+    assert_eq!(out[0], (1, "Chart".into()));
+    assert_eq!(out[3], (2, "Regular".into()));
+}
+
+#[test]
+fn header_that_is_no_heading_stays_in_the_text() {
+    let header = [tb(10, 50, 750, "Annex rules")];
+    let pages: Vec<&[String]> = (0..12)
+        .map(|i| if i < 3 { &header[..] } else { &[] })
+        .collect();
+    let out = export(&headed(&pages));
+    assert_eq!(out[0].nodes[0], p("Annex rules"));
+}

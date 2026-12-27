@@ -43,7 +43,7 @@ pub(crate) enum Kind {
     Text {
         text: String,
         lines: usize,
-        /// Its smallest glyph's, in half points.
+        /// Its smallest glyph's, or if it is bold, most of its characters', in half points.
         size: u32,
         bold: bool,
     },
@@ -303,15 +303,21 @@ fn text_item(
         return None;
     }
     let glyphs = || lines.iter().flat_map(|l| l.glyphs.iter().copied());
-    let least = glyphs().filter_map(|g| size(content.glyphs.get(g)?)).min();
+    let shown = || glyphs().filter_map(|g| content.glyphs.get(g));
+    let bold = is_bold(shown(), bold);
+    let sizes = count_sizes(shown());
+    let size = match bold {
+        true => main_size(&sizes),
+        false => sizes.first_key_value().map_or(0, |(least, _)| *least),
+    };
     Some(Item {
         bbox: glyphs_box(content, &page.display_matrix(), glyphs()),
         kind: Kind::Text {
             text,
             lines: lines.len(),
             // Turned text is a stamp or an axis label, never a heading.
-            size: least.filter(|_| !turned).unwrap_or(0),
-            bold: is_bold(glyphs().filter_map(|g| content.glyphs.get(g)), bold),
+            size: if turned { 0 } else { size },
+            bold,
         },
     })
 }

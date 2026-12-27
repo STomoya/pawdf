@@ -334,7 +334,7 @@ fn mostly_bold_text_has_no_bold_headings() {
 
 #[test]
 fn bold_text_smaller_than_the_body_is_no_heading() {
-    let out = export(&[tb(8, 50, 700, "Encoders"), body(50, 670, 3)].concat());
+    let out = export(&[tb(9, 50, 700, "Encoders"), body(50, 670, 3)].concat());
     assert!(headings(&out).is_empty(), "{out:?}");
 }
 
@@ -472,4 +472,11 @@ fn body_number_does_not_join() {
     ];
     let out = export(&c.concat());
     assert_eq!(out.nodes[..2], [p("1"), p("apple")]);
+}
+
+#[test]
+fn bold_title_with_slightly_smaller_words_is_a_heading() {
+    let title = "BT /F2 11 Tf 50 700 Td (Vectors) Tj /F2 9 Tf ( coded) Tj ET ";
+    let out = export(&[title, &body(50, 670, 3)].concat());
+    assert_eq!(headings(&out), [&h(1, "Vectors coded")]);
 }
