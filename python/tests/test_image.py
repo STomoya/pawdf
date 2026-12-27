@@ -12,13 +12,14 @@ import pawdf
 from tests.test_document import _pdf
 
 pytest.importorskip('PIL')
-from PIL import Image
+from PIL import Image, __version__
 
 from pawdf.image import to_pil
 
 RGB = b'/DeviceRGB'
 GRAY = b'/DeviceGray'
 CMYK = b'/DeviceCMYK'
+READS_CMYK_PALETTES = int(__version__.split('.')[0]) >= 13  # noqa: PLR2004
 INVERT_CMYK = b'/Decode [1 0 1 0 1 0 1 0]'
 
 
@@ -210,6 +211,16 @@ def _box(kind: bytes, data: bytes) -> bytes:
     return (8 + len(data)).to_bytes(4, 'big') + kind + data
 
 
+def _palettized(image: Image.Image, space: int, palette: bytes) -> bytes:
+    """A JPEG 2000 file with a palette box; `space` is the enumerated color space of its colors."""
+    data = _file(image, 'JPEG2000')
+    colr = data.index(b'colr') + 7
+    data = data[:colr] + space.to_bytes(4, 'big') + data[colr + 4 :]
+    start = data.index(b'jp2h') - 4
+    end = start + int.from_bytes(data[start : start + 4], 'big')
+    return data[:start] + _box(b'jp2h', data[start + 8 : end] + _box(b'pclr', palette)) + data[end:]
+
+
 @pytest.mark.parametrize(('mode', 'sample'), [('L', 1), ('LA', (1, 0))])
 @pytest.mark.parametrize(
     ('space', 'result'),
@@ -223,15 +234,19 @@ def test_jpx_with_a_palette(
     mode: str, sample: int | tuple[int, int], space: bytes | None, result: tuple[str, object]
 ) -> None:
     """A palette in the file gives RGB, without its opacity, unless the PDF has its own."""
-    data = _file(Image.new(mode, (16, 16), sample), 'JPEG2000')
-    colr = data.index(b'colr') + 7
-    data = data[:colr] + (16).to_bytes(4, 'big') + data[colr + 4 :]  # sRGB, as the palette's colors are
-    start = data.index(b'jp2h') - 4
-    end = start + int.from_bytes(data[start : start + 4], 'big')
-    palette = _box(b'pclr', b'\x00\x02\x03\x07\x07\x07' + bytes(range(1, 7)))
-    data = data[:start] + _box(b'jp2h', data[start + 8 : end] + palette) + data[end:]
+    data = _palettized(Image.new(mode, (16, 16), sample), 16, b'\x00\x02\x03\x07\x07\x07' + bytes(range(1, 7)))
     image = to_pil(_image(data, (16, 16), space, extra=b'/Filter /JPXDecode'))
     assert (image.mode, image.convert('RGB').getpixel((3, 3))) == result
+
+
+@pytest.mark.skipif(not READS_CMYK_PALETTES, reason='older Pillow cannot read a CMYK palette')
+@pytest.mark.parametrize(('extra', 'pixel'), [(b'', (200, 10, 20, 30)), (INVERT_CMYK, (55, 245, 235, 225))])
+def test_jpx_with_a_cmyk_palette(extra: bytes, pixel: tuple[int, ...]) -> None:
+    """Pillow would read the palette's colors as RGB."""
+    palette = b'\x00\x02\x04\x07\x07\x07\x07' + bytes([0, 0, 0, 0, 200, 10, 20, 30])
+    data = _palettized(Image.new('L', (16, 16), 1), 12, palette)
+    image = to_pil(_image(data, (16, 16), CMYK, extra=b'/Filter /JPXDecode ' + extra))
+    assert (image.mode, image.getpixel((3, 3))) == ('CMYK', pixel)
 
 
 def test_jpx_decode() -> None:

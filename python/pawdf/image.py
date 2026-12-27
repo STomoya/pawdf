@@ -122,10 +122,20 @@ def _samples(image: Image | SoftMask, components: int) -> PILImage.Image:
 
 def _decoded(out: PILImage.Image, image: Image | SoftMask) -> PILImage.Image:
     if out.mode in _OWN_PALETTE:
-        out = out.convert('RGB')
+        out = _expanded(out)
     bands = len(out.getbands())
     pairs = _decode_pairs(image, bands) or [(0.0, 1.0)] * bands
     return out.point([v for lo, hi in pairs for v in _table(image, lo * 255, hi * 255, 255)])
+
+
+def _expanded(out: PILImage.Image) -> PILImage.Image:
+    """The colors a file's own palette gives, without its opacity."""
+    if out.palette is None or out.palette.mode != 'CMYK':
+        return out.convert('RGB')
+    # Pillow's own conversion reads these colors as RGB.
+    colors = out.palette.tobytes().ljust(4 * 256, b'\0')
+    index = PILImage.frombytes('L', out.size, out.getchannel(0).tobytes())
+    return PILImage.merge('CMYK', [index.point(list(colors[band::4])) for band in range(4)])
 
 
 def _palette(out: PILImage.Image, image: Image, indexed: tuple[str, int, bytes]) -> PILImage.Image:
