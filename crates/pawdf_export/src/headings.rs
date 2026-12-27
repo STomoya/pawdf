@@ -1,6 +1,7 @@
 //! Which text of an untagged page is a heading, and at which level.
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pawdf_reader::{PageContent, Rect};
 
@@ -60,14 +61,18 @@ impl Style {
     }
 }
 
+/// How a heading is set: its size, and whether it is bold.
+type Look = (u32, bool);
+
 /// Which text is a heading, from the text used across a set of pages.
 pub(crate) struct Headings {
     /// The size of most characters.
     body: u32,
     /// Whether bold sets text apart: most characters are not.
     bold: bool,
-    /// The sizes of headings, largest first.
-    ranks: Vec<u32>,
+    /// The level of each look: from the section numbers of headings set like it, or in a document
+    /// without any, its rank.
+    levels: BTreeMap<Look, usize>,
 }
 
 impl Headings {
@@ -76,22 +81,41 @@ impl Headings {
         let mut new = Headings {
             body: body(drafts),
             bold: 2 * drafts.iter().map(|d| d.bold).sum::<usize>() <= all,
-            ranks: Vec::new(),
+            levels: BTreeMap::new(),
         };
-        let items = drafts.iter().flat_map(|d| &d.items);
-        let found: BTreeSet<u32> = items.filter_map(|i| new.size(&i.kind)).collect();
-        new.ranks = found.into_iter().rev().collect();
+        let mut looks = BTreeSet::new();
+        let mut depths: BTreeMap<Look, BTreeMap<usize, usize>> = BTreeMap::new();
+        for item in drafts.iter().flat_map(|d| &d.items) {
+            if let Some((text, look)) = new.heading(&item.kind) {
+                looks.insert(look);
+                if let Some(depth) = section_depth(text) {
+                    *depths.entry(look).or_default().entry(depth).or_default() += 1;
+                }
+            }
+        }
+        let common = depths.iter().filter_map(|(look, depths)| {
+            let most = depths.iter().max_by_key(|(d, n)| (**n, Reverse(**d)));
+            most.map(|(depth, _)| (*look, *depth))
+        });
+        new.levels = common.collect();
+        if new.levels.is_empty() {
+            new.levels = looks.into_iter().rev().zip(1..).collect();
+        }
         new
     }
 
     pub(crate) fn level(&self, kind: &Kind) -> Option<u8> {
-        let size = self.size(kind)?;
-        let rank = self.ranks.iter().take(5).position(|r| *r == size);
-        Some(rank.unwrap_or(5) as u8 + 1)
+        let (text, look) = self.heading(kind)?;
+        let level = section_depth(text).or_else(|| self.levels.get(&look).copied());
+        let level = level.unwrap_or_else(|| {
+            let larger = self.levels.iter().filter(|((size, _), _)| *size >= look.0);
+            larger.map(|(_, level)| *level).max().unwrap_or(0) + 1
+        });
+        Some(level.min(6) as u8)
     }
 
-    /// The size of a heading.
-    fn size(&self, kind: &Kind) -> Option<u32> {
+    /// The text and the look of a heading.
+    fn heading<'a>(&self, kind: &'a Kind) -> Option<(&'a str, Look)> {
         let Kind::Text {
             text,
             lines,
@@ -103,7 +127,8 @@ impl Headings {
         };
         let stands_out = is_large(*size, self.body)
             || self.bold && *bold && is_bold_size(*size, self.body) && is_bold_heading(text);
-        (*lines <= HEADING_LINES && stands_out && has_word(text)).then_some(*size)
+        let is_heading = *lines <= HEADING_LINES && stands_out && has_word(text);
+        is_heading.then_some((text.as_str(), (*size, *bold)))
     }
 }
 

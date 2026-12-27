@@ -1,8 +1,8 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{h, m, p, t};
-use pawdf_export::{Options, PageExport};
+use common::{h, m, p, t, tb};
+use pawdf_export::{Node, Options, PageExport};
 use pawdf_reader::{DiagnosticKind, Document};
 
 fn export(doc: &Document) -> Vec<PageExport> {
@@ -157,4 +157,103 @@ fn text_without_a_size_is_no_heading() {
     let out = export(&pages(&[c]));
     assert_eq!(out[0].nodes, [p("tiny text")]);
     assert_eq!(out[0].removed, ["12"]);
+}
+
+/// Pages with these lines, far apart, above enough body text to tell its size.
+fn headed(contents: &[&[String]]) -> Document {
+    let body: String = (0..6)
+        .map(|i| t(10, 50, 200 - 12 * i, "a line of plain body text"))
+        .collect();
+    let page = |c: &&[String]| [c.concat(), body.clone()].concat();
+    pages(&contents.iter().map(page).collect::<Vec<_>>())
+}
+
+fn levels(doc: &Document) -> Vec<(u8, String)> {
+    let nodes = export(doc).into_iter().flat_map(|e| e.nodes);
+    let level = |n| match n {
+        Node::Heading { level, text } => Some((level, text)),
+        _ => None,
+    };
+    nodes.filter_map(level).collect()
+}
+
+fn at(levels: &[(u8, &str)]) -> Vec<(u8, String)> {
+    levels.iter().map(|(l, s)| (*l, s.to_string())).collect()
+}
+
+#[test]
+fn levels_follow_section_numbers() {
+    let first = [
+        t(14, 50, 650, "1 Alpha"),
+        tb(10, 50, 550, "1.1 Beta"),
+        tb(10, 50, 450, "1.1.1 Gamma"),
+        tb(10, 50, 350, "1.1.1.1.1.1.1 Delta"),
+    ];
+    let doc = headed(&[&first, &[t(30, 50, 600, "Chart label")]]);
+    let want = [
+        (1, "1 Alpha"),
+        (2, "1.1 Beta"),
+        (3, "1.1.1 Gamma"),
+        (6, "1.1.1.1.1.1.1 Delta"),
+        (1, "Chart label"),
+    ];
+    assert_eq!(levels(&doc), at(&want));
+}
+
+#[test]
+fn unnumbered_headings_take_the_level_of_their_style() {
+    let lines = [
+        t(18, 50, 680, "1 Alpha"),
+        t(14, 50, 620, "1.1 Beta"),
+        t(14, 50, 560, "1.2 Gamma"),
+        t(14, 50, 500, "2 Delta"),
+        t(14, 50, 440, "Notes"),
+        tb(12, 50, 380, "Smaller"),
+        t(18, 50, 320, "References"),
+        t(30, 50, 260, "Title"),
+    ];
+    let want = [
+        (1, "1 Alpha"),
+        (2, "1.1 Beta"),
+        (2, "1.2 Gamma"),
+        (1, "2 Delta"),
+        (2, "Notes"),
+        (3, "Smaller"),
+        (1, "References"),
+        (1, "Title"),
+    ];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn a_style_numbered_at_two_depths_alike_takes_the_shallower() {
+    let lines = [
+        t(14, 50, 650, "1.1 Beta"),
+        t(14, 50, 550, "2 Delta"),
+        t(14, 50, 450, "Notes"),
+    ];
+    let want = [(2, "1.1 Beta"), (1, "2 Delta"), (1, "Notes")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn unnumbered_headings_rank_by_size_then_bold() {
+    let lines = [
+        t(14, 50, 650, "Regular"),
+        tb(14, 50, 550, "Bold"),
+        t(18, 50, 450, "Large"),
+        tb(10, 50, 350, "Small"),
+    ];
+    let want = [(3, "Regular"), (2, "Bold"), (1, "Large"), (4, "Small")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn bold_running_headers_are_removed() {
+    let c = [tb(10, 50, 750, "Annual Report"), tb(10, 50, 20, "iii")];
+    let out = export(&headed(&[&c, &c, &c]));
+    for page in out {
+        assert_eq!(page.removed, ["Annual Report", "iii"]);
+        assert_eq!(page.nodes.len(), 1, "{:?}", page.nodes);
+    }
 }

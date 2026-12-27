@@ -416,7 +416,7 @@ fn wrapped_numbered_title_is_one_heading() {
     let out = export(&c.concat());
     assert_eq!(
         headings(&out),
-        [&h(1, "3.1 A longer title that wraps onto a line")]
+        [&h(2, "3.1 A longer title that wraps onto a line")]
     );
     assert_eq!(out.nodes.len(), 2, "{out:?}");
 }
@@ -449,7 +449,7 @@ fn a_title_of_more_than_three_lines_is_not_joined() {
         .into_iter()
         .chain(lines);
     let out = export(&[c.collect(), body(50, 600, 3)].concat());
-    assert_eq!(headings(&out)[0], &h(1, "3.1 A longer title that wraps"));
+    assert_eq!(headings(&out)[0], &h(2, "3.1 A longer title that wraps"));
 }
 
 #[test]
