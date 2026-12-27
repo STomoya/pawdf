@@ -897,7 +897,8 @@ def layout_tables_tagged(
     Tables are the ``Table`` elements of ``tree``, in tree order; a table nested in a cell is
     returned on its own as well. Rows are ``TR`` elements, directly or in ``THead``, ``TBody`` or
     ``TFoot``; cells are their ``TH`` and ``TD`` elements, placed on the grid as in HTML. A cell's
-    text is the marked content under it on this page.
+    text is the marked content under it on this page. Content that several cells reference is in the
+    first of them; the cells of nested tables count apart from those of the tables around them.
 
     A table is returned when it has glyphs on this page. Rows with content only on other pages
     are left out, and row indices count every row, so the parts of a table split across pages
