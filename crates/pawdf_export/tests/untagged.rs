@@ -767,3 +767,23 @@ fn bold_lines_of_two_sizes_are_told_apart() {
     assert_eq!(with(4, "Never touch it"), [h(1, "Safety")]);
     assert_eq!(with(1, "in all rooms")[0], h(1, "Safety"));
 }
+
+#[test]
+fn bold_run_is_judged_apart_from_one_of_another_size() {
+    let above = [
+        t(10, 50, 712, "It has a tray."),
+        tb(11, 50, 700, "Safety"),
+        tb(10, 50, 688, "in all rooms"),
+        body(50, 500, 6),
+    ];
+    let out = export(&above.concat());
+    assert_eq!(headings(&out).first(), Some(&&h(1, "Safety")), "{out:?}");
+    let below = [
+        tb(11, 50, 700, "Safety"),
+        tb(10, 50, 688, "Never touch the tray"),
+        t(10, 50, 676, "while it is running."),
+        body(50, 500, 6),
+    ];
+    let out = export(&below.concat());
+    assert_eq!(headings(&out), [&h(1, "Safety")], "{out:?}");
+}
