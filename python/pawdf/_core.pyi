@@ -1082,7 +1082,7 @@ def export_html(
     ``<ol>``, ``<table>`` and ``<img>``.
 
     On untagged pages, text repeated at the top or bottom of at least three pages and half of them
-    is left out, as are page numbers, and headings are ranked by the font sizes used across the
+    is left out, as are page numbers, and the levels of headings come from the whole
     document. Releases the GIL while reading and analyzing.
 
     Args:
@@ -1113,7 +1113,7 @@ def export_html_page(
 ) -> ExportPage:
     """Export one page to HTML, as ``export_html`` does, keeping headers and footers.
 
-    Headings are ranked by the font sizes on this page alone. The document's structure tree is read
+    The levels of headings come from this page alone. The document's structure tree is read
     on every call, so export the whole document when most of its pages are needed. Releases the GIL
     while reading and analyzing.
 
@@ -1149,7 +1149,7 @@ def export_markdown(
     row, is written as HTML.
 
     On untagged pages, text repeated at the top or bottom of at least three pages and half of them
-    is left out, as are page numbers, and headings are ranked by the font sizes used across the
+    is left out, as are page numbers, and the levels of headings come from the whole
     document. Releases the GIL while reading and analyzing.
 
     Args:
@@ -1180,7 +1180,7 @@ def export_markdown_page(
 ) -> ExportPage:
     """Export one page to Markdown, as ``export_markdown`` does, keeping headers and footers.
 
-    Headings are ranked by the font sizes on this page alone. The document's structure tree is read
+    The levels of headings come from this page alone. The document's structure tree is read
     on every call, so export the whole document when most of its pages are needed. Releases the GIL
     while reading and analyzing.
 

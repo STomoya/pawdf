@@ -6,6 +6,7 @@ use pawdf_reader::{Diagnostic, Page, PageContent};
 
 use crate::Error;
 use crate::draft::{self, Draft, Item, Kind};
+use crate::headings;
 use crate::tree::{Cell, Node, Table};
 
 pub(crate) fn draft(
@@ -16,8 +17,11 @@ pub(crate) fn draft(
     let mut diagnostics = std::mem::take(&mut content.diagnostics);
     draft::apply_actual_text(&mut content);
     let sizes = draft::sizes(&content);
+    let fonts = headings::bold_fonts(&content);
+    let shown = content.glyphs.iter().filter(|g| !g.hidden);
+    let (_, bold) = draft::count_bold(shown, &fonts);
     let mut new = ruled_tables(&mut content, page, params, &mut diagnostics)?;
-    let mut items = draft::text_items(&content, page, params, &mut diagnostics)?;
+    let mut items = draft::text_items(&content, page, params, Some(&fonts), &mut diagnostics)?;
     new.extend(draft::loose_images(&content, page, &[]));
     draft::insert(&mut items, new);
     Ok(Draft {
@@ -25,6 +29,7 @@ pub(crate) fn draft(
         height: draft::height(page),
         tagged: false,
         sizes,
+        bold,
         diagnostics,
     })
 }

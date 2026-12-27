@@ -4,8 +4,14 @@
 footers and page numbers. ``html_page`` and ``markdown_page`` export one page as it is.
 
 A tagged PDF's headings, lists, tables and figures come from its structure tree. On other pages,
-headings are told by their font size and tables by their ruling lines, and lists stay plain text. A
-list label stays in the text unless the list's own number or bullet stands for it.
+tables are told by their ruling lines, and lists stay plain text. A list label stays in the text
+unless the list's own number or bullet stands for it.
+
+On those other pages a heading is large text, or a bold line on its own. Its level comes from its
+section number (``3.2.1`` is level 3); without one, from the numbered headings that look like it. In
+a document whose headings are not numbered by section, it comes from the size. Bold is told by the
+font's name, so a font whose name does not say it is missed. A list step that is all bold also counts
+as a heading.
 
 Pictures are referenced, not included. ``<img data-index="1">`` in HTML and
 ``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``, which

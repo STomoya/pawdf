@@ -3,6 +3,7 @@
 #![warn(missing_docs)]
 
 mod draft;
+mod headings;
 mod html;
 mod markdown;
 mod running;
@@ -16,7 +17,8 @@ use std::fmt;
 use pawdf_layout::pdfminer::Params;
 use pawdf_reader::{Document, Page};
 
-use draft::{Draft, Headings};
+use draft::Draft;
+use headings::Headings;
 use tagged::Tree;
 
 pub use html::html;
@@ -70,8 +72,8 @@ impl From<pawdf_layout::Error> for Error {
 }
 
 /// Exports every page. On untagged pages, text repeated at the top or bottom of the pages and
-/// page numbers go to [`PageExport::removed`], and headings are ranked by the sizes used across the
-/// document. Recoveries made reading the structure tree are reported on the first page.
+/// page numbers go to [`PageExport::removed`], and the levels of headings come from the section
+/// numbers, or without those the sizes, used across the document. Recoveries made reading the structure tree are reported on the first page.
 pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Error> {
     options.params.validate()?;
     let tree = Tree::new(doc.structure_tree());
@@ -83,7 +85,7 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
         first.diagnostics.splice(0..0, tree.tree.diagnostics);
     }
     let removed = running::remove(&mut drafts);
-    let headings = Headings::new(&drafts);
+    let headings = Headings::new(&mut drafts);
     let pages = drafts.into_iter().zip(removed);
     Ok(pages
         .map(|(d, removed)| PageExport {
@@ -93,15 +95,15 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
         .collect())
 }
 
-/// Exports one page. Headings are ranked by the sizes on this page alone, and running headers
-/// and footers stay in. The document's structure tree is read on every call, so use [`document`]
+/// Exports one page. The levels of headings come from this page alone, and running headers and
+/// footers stay in. The document's structure tree is read on every call, so use [`document`]
 /// for many pages.
 pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
     options.params.validate()?;
     let tree = Tree::new(page.document().structure_tree());
     let mut draft = draft(page, &tree, options)?;
     draft.diagnostics.splice(0..0, tree.tree.diagnostics);
-    let headings = Headings::new(std::slice::from_ref(&draft));
+    let headings = Headings::new(std::slice::from_mut(&mut draft));
     Ok(draft.finish(&headings))
 }
 

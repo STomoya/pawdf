@@ -2,22 +2,16 @@
 //! among nodes that are already final.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use pawdf_layout::pdfminer::{self, Params};
 use pawdf_layout::{Block, Layout, Line, Orientation};
 use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
 
 use crate::Error;
+use crate::headings::{self, Headings, SetLine, Style};
 use crate::text::join_lines;
 use crate::tree::{Node, PageExport};
-
-/// A block with more lines than this is never a heading.
-const HEADING_LINES: usize = 3;
-/// How much larger than the body text a heading is.
-const HEADING_SCALE: f64 = 1.2;
-/// Fewer letters and digits than this are a drop cap or a stray symbol, not a heading.
-const HEADING_CHARS: usize = 2;
 
 /// An image with fewer samples than this on a side is decoration.
 const IMAGE_SAMPLES: u32 = 16;
@@ -34,6 +28,8 @@ pub(crate) struct Draft {
     pub tagged: bool,
     /// Of an untagged page; empty for a tagged one, whose headings are marked.
     pub sizes: Sizes,
+    /// How many of those characters are bold.
+    pub bold: usize,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -47,8 +43,9 @@ pub(crate) enum Kind {
     Text {
         text: String,
         lines: usize,
-        /// Its smallest glyph's, in half points.
+        /// Its smallest glyph's, or if it is bold, most of its characters', in half points.
         size: u32,
+        bold: bool,
     },
     Node(Node),
 }
@@ -79,7 +76,7 @@ fn count_sizes<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Sizes {
 }
 
 /// The size of most characters, the smaller one of equals; 0 without any.
-fn main_size(sizes: &Sizes) -> u32 {
+pub(crate) fn main_size(sizes: &Sizes) -> u32 {
     let most = sizes.iter().max_by_key(|(s, n)| (**n, Reverse(**s)));
     most.map_or(0, |(s, _)| *s)
 }
@@ -246,60 +243,105 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
 }
 
 /// The page's visible text in reading order: one item per layout block, or more where a heading is
-/// set tight against other text.
+/// set tight against other text. `bold` tells which of the page's fonts are; without it, the page is
+/// tagged and its headings are not looked for.
 pub(crate) fn text_items(
     content: &PageContent,
     page: &Page,
     params: &Params,
+    bold: Option<&[bool]>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Item>, Error> {
     let all = (0..content.glyphs.len()).collect();
     let layouts = group(content, page, params, &[all], diagnostics)?;
     let body = main_size(&sizes(content));
-    let same = |a: &Line, b: &Line| {
-        let (a, b) = (large(a, content, body), large(b, content, body));
-        a == b || a.max(b) < HEADING_SCALE * a.min(b)
+    let fonts = bold.unwrap_or_default();
+    let set = |line| {
+        let glyphs = || shown(line, content);
+        let size = main_size(&count_sizes(glyphs()));
+        let whole = is_bold(glyphs(), fonts);
+        let edge = |g: Option<&Glyph>| !whole && g.is_some_and(|g| is_bold([g], fonts));
+        SetLine {
+            line,
+            style: Style::new(&line.text, size, whole, body),
+            size,
+            bold: whole,
+            starts_bold: edge(glyphs().next()),
+            ends_bold: edge(glyphs().last()),
+        }
     };
+    let same = |a: &SetLine, b: &SetLine| a.continues(b, bold.is_some());
     let mut items = Vec::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
-        let parts = layout.blocks.iter().flat_map(|b| b.lines.chunk_by(same));
-        let found = parts.filter_map(|lines| text_item(lines, content, page, i > 0));
-        insert_run(&mut items, found.collect());
+        let mut found = Vec::new();
+        for block in &layout.blocks {
+            let mut lines: Vec<SetLine> = block.lines.iter().map(set).collect();
+            headings::keep_sentences(&mut lines);
+            let parts = lines.chunk_by(same);
+            found.extend(parts.filter_map(|p| text_item(p, content, page, fonts, i > 0)));
+        }
+        insert_run(&mut items, found);
     }
     Ok(items)
 }
 
-/// The size of a line that could be a heading over `body` text, else 0.
-fn large(line: &Line, content: &PageContent, body: u32) -> f64 {
+/// The line's glyphs that have a size, without spaces.
+fn shown<'a>(line: &'a Line, content: &'a PageContent) -> impl Iterator<Item = &'a Glyph> {
     let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
-    let size = main_size(&count_sizes(glyphs));
-    match is_large(size, body) && has_word(&line.text) {
-        true => f64::from(size),
-        false => 0.,
-    }
+    glyphs.filter(|g| size(g).is_some())
 }
 
-fn text_item(lines: &[Line], content: &PageContent, page: &Page, turned: bool) -> Option<Item> {
-    let text = join_lines(lines.iter().map(|l| l.text.as_str()));
+/// How many characters there are, and how many of them are bold.
+pub(crate) fn count_bold<'a>(
+    glyphs: impl IntoIterator<Item = &'a Glyph>,
+    bold: &[bool],
+) -> (usize, usize) {
+    let (mut all, mut found) = (0, 0);
+    for g in glyphs {
+        if size(g).is_some() {
+            let n = g.text.chars().count();
+            all += n;
+            found += n * usize::from(bold.get(g.font).is_some_and(|b| *b));
+        }
+    }
+    (all, found)
+}
+
+/// Whether the text is bold, but for a stray symbol from another font.
+fn is_bold<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>, bold: &[bool]) -> bool {
+    let (all, found) = count_bold(glyphs, bold);
+    all > 0 && 100 * found >= 99 * all
+}
+
+fn text_item(
+    lines: &[SetLine],
+    content: &PageContent,
+    page: &Page,
+    bold: &[bool],
+    turned: bool,
+) -> Option<Item> {
+    let text = join_lines(lines.iter().map(|l| l.line.text.as_str()));
     if text.is_empty() {
         return None;
     }
-    let glyphs = || lines.iter().flat_map(|l| l.glyphs.iter().copied());
-    let least = glyphs().filter_map(|g| size(content.glyphs.get(g)?)).min();
+    let glyphs = lines.iter().flat_map(|l| l.line.glyphs.iter().copied());
+    let shown = || lines.iter().flat_map(|l| shown(l.line, content));
+    let bold = is_bold(shown(), bold);
+    let sizes = count_sizes(shown());
+    let size = match bold {
+        true => main_size(&sizes),
+        false => sizes.first_key_value().map_or(0, |(least, _)| *least),
+    };
     Some(Item {
-        bbox: glyphs_box(content, &page.display_matrix(), glyphs()),
+        bbox: glyphs_box(content, &page.display_matrix(), glyphs),
         kind: Kind::Text {
             text,
             lines: lines.len(),
             // Turned text is a stamp or an axis label, never a heading.
-            size: least.filter(|_| !turned).unwrap_or(0),
+            size: if turned { 0 } else { size },
+            bold,
         },
     })
-}
-
-fn has_word(text: &str) -> bool {
-    let chars = text.chars().filter(|c| c.is_alphanumeric());
-    chars.take(HEADING_CHARS).count() == HEADING_CHARS
 }
 
 /// Each cell's text on one line.
@@ -429,45 +471,6 @@ pub(crate) fn body(drafts: &[Draft]) -> u32 {
         *sizes.entry(*s).or_default() += n;
     }
     main_size(&sizes)
-}
-
-/// Whether text of this size can be a heading over `body` text.
-pub(crate) fn is_large(size: u32, body: u32) -> bool {
-    size > 0 && f64::from(size) >= HEADING_SCALE * f64::from(body)
-}
-
-/// Which text is a heading, from the sizes used across a set of pages.
-pub(crate) struct Headings {
-    /// The size of most characters.
-    body: u32,
-    /// The sizes of headings, largest first.
-    ranks: Vec<u32>,
-}
-
-impl Headings {
-    pub(crate) fn new(drafts: &[Draft]) -> Self {
-        let body = body(drafts);
-        let items = drafts.iter().flat_map(|d| &d.items);
-        let found: BTreeSet<u32> = items.filter_map(|i| heading(&i.kind, body)).collect();
-        Headings {
-            body,
-            ranks: found.into_iter().rev().collect(),
-        }
-    }
-
-    fn level(&self, kind: &Kind) -> Option<u8> {
-        let size = heading(kind, self.body)?;
-        let rank = self.ranks.iter().take(5).position(|r| *r == size);
-        Some(rank.unwrap_or(5) as u8 + 1)
-    }
-}
-
-/// The size of text that is a heading over `body` text.
-fn heading(kind: &Kind, body: u32) -> Option<u32> {
-    let Kind::Text { text, lines, size } = kind else {
-        return None;
-    };
-    (*lines <= HEADING_LINES && is_large(*size, body) && has_word(text)).then_some(*size)
 }
 
 impl Draft {

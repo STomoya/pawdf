@@ -1,8 +1,8 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{h, m, p, t};
-use pawdf_export::{Options, PageExport};
+use common::{h, m, p, t, tb};
+use pawdf_export::{Node, Options, PageExport};
 use pawdf_reader::{DiagnosticKind, Document};
 
 fn export(doc: &Document) -> Vec<PageExport> {
@@ -157,4 +157,298 @@ fn text_without_a_size_is_no_heading() {
     let out = export(&pages(&[c]));
     assert_eq!(out[0].nodes, [p("tiny text")]);
     assert_eq!(out[0].removed, ["12"]);
+}
+
+/// Pages with these lines, far apart, above enough body text to tell its size.
+fn headed(contents: &[&[String]]) -> Document {
+    let body: String = (0..6)
+        .map(|i| t(10, 50, 200 - 12 * i, "a line of plain body text"))
+        .collect();
+    let page = |c: &&[String]| [c.concat(), body.clone()].concat();
+    pages(&contents.iter().map(page).collect::<Vec<_>>())
+}
+
+fn levels(doc: &Document) -> Vec<(u8, String)> {
+    let nodes = export(doc).into_iter().flat_map(|e| e.nodes);
+    let level = |n| match n {
+        Node::Heading { level, text } => Some((level, text)),
+        _ => None,
+    };
+    nodes.filter_map(level).collect()
+}
+
+fn at(levels: &[(u8, &str)]) -> Vec<(u8, String)> {
+    levels.iter().map(|(l, s)| (*l, s.to_string())).collect()
+}
+
+#[test]
+fn levels_follow_section_numbers() {
+    let first = [
+        t(14, 50, 650, "1 Alpha"),
+        tb(10, 50, 550, "1.1 Beta"),
+        tb(10, 50, 450, "1.1.1 Gamma"),
+        tb(10, 50, 350, "1.1.1.1.1.1.1 Delta"),
+    ];
+    let doc = headed(&[&first, &[t(30, 50, 600, "Chart label")]]);
+    let want = [
+        (1, "1 Alpha"),
+        (2, "1.1 Beta"),
+        (3, "1.1.1 Gamma"),
+        (6, "1.1.1.1.1.1.1 Delta"),
+        (1, "Chart label"),
+    ];
+    assert_eq!(levels(&doc), at(&want));
+}
+
+#[test]
+fn unnumbered_headings_take_the_level_of_their_style() {
+    let lines = [
+        t(18, 50, 680, "1 Alpha"),
+        t(14, 50, 620, "1.1 Beta"),
+        t(14, 50, 560, "1.2 Gamma"),
+        t(14, 50, 500, "2 Delta"),
+        t(14, 50, 440, "Notes"),
+        tb(12, 50, 380, "Smaller"),
+        t(18, 50, 320, "References"),
+        t(30, 50, 260, "Title"),
+    ];
+    let want = [
+        (1, "1 Alpha"),
+        (2, "1.1 Beta"),
+        (2, "1.2 Gamma"),
+        (1, "2 Delta"),
+        (2, "Notes"),
+        (3, "Smaller"),
+        (1, "References"),
+        (1, "Title"),
+    ];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn a_style_numbered_at_two_depths_alike_takes_the_shallower() {
+    let lines = [
+        t(14, 50, 650, "1.1 Beta"),
+        t(14, 50, 550, "2 Delta"),
+        t(14, 50, 450, "Notes"),
+    ];
+    let want = [(2, "1.1 Beta"), (1, "2 Delta"), (1, "Notes")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn unnumbered_headings_rank_by_size_then_bold() {
+    let lines = [
+        t(14, 50, 650, "Regular"),
+        tb(14, 50, 550, "Bold"),
+        t(18, 50, 450, "Large"),
+        tb(10, 50, 350, "Small"),
+    ];
+    let want = [(3, "Regular"), (2, "Bold"), (1, "Large"), (4, "Small")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn bold_running_headers_are_removed() {
+    let c = [tb(10, 50, 750, "Annual Report"), tb(10, 50, 20, "iii")];
+    let out = export(&headed(&[&c, &c, &c]));
+    for page in out {
+        assert_eq!(page.removed, ["Annual Report", "iii"]);
+        assert_eq!(page.nodes.len(), 1, "{:?}", page.nodes);
+    }
+}
+
+#[test]
+fn bold_header_of_a_few_pages_is_no_heading() {
+    let with = |found: [usize; 3], y| {
+        let line = |i| match found.contains(&i) {
+            true => vec![tb(10, 50, y, "Annex rules")],
+            false => vec![],
+        };
+        let contents: Vec<Vec<String>> = (0..12).map(line).collect();
+        levels(&headed(
+            &contents.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        ))
+    };
+    assert_eq!(with([1, 3, 5], 750), []);
+    // Titles that happen to open pages far apart, and titles further down.
+    assert_eq!(with([1, 5, 9], 750).len(), 3);
+    assert_eq!(with([1, 3, 6], 750).len(), 3);
+    assert_eq!(with([1, 3, 5], 600).len(), 3);
+}
+
+#[test]
+fn large_bold_titles_on_nearby_pages_keep_their_look() {
+    let title = [tb(18, 50, 750, "Chart")];
+    let other = [t(18, 50, 600, "Regular")];
+    let pages: Vec<&[String]> = (0..12)
+        .map(|i| if i < 3 { &title[..] } else { &other })
+        .collect();
+    let out = levels(&headed(&pages));
+    assert_eq!(out[0], (1, "Chart".into()));
+    assert_eq!(out[3], (2, "Regular".into()));
+}
+
+#[test]
+fn header_that_is_no_heading_stays_in_the_text() {
+    let header = [tb(10, 50, 750, "Annex rules")];
+    let pages: Vec<&[String]> = (0..12)
+        .map(|i| if i < 3 { &header[..] } else { &[] })
+        .collect();
+    let out = export(&headed(&pages));
+    assert_eq!(out[0].nodes[0], p("Annex rules"));
+}
+
+#[test]
+fn bold_headers_with_page_numbers_are_no_headings() {
+    let chapter = |i: usize| {
+        format!(
+            "Chapter {}: {}",
+            i / 4 + 1,
+            ["Alpha", "Beta", "Gamma"][i / 4]
+        )
+    };
+    let apart = |i: usize| match i % 2 {
+        0 => vec![
+            tb(10, 50, 770, &format!("{}", i + 10)),
+            tb(10, 85, 770, ["Introduction", "Methods"][i / 6]),
+        ],
+        _ => vec![],
+    };
+    let before = |i| vec![tb(10, 50, 20, &format!("{} | {}", i + 10, chapter(i)))];
+    let after = |i| vec![tb(10, 50, 770, &format!("{} - {}", chapter(i), i + 10))];
+    let header: [&dyn Fn(usize) -> Vec<String>; 3] = [&apart, &before, &after];
+    for of in header {
+        let contents: Vec<Vec<String>> = (0..12).map(of).collect();
+        let contents: Vec<&[String]> = contents.iter().map(Vec::as_slice).collect();
+        assert_eq!(levels(&headed(&contents)), []);
+    }
+}
+
+#[test]
+fn chapter_titles_opening_nearby_pages_are_headings() {
+    let titles: Vec<[String; 1]> = (1..4)
+        .map(|n| [tb(10, 50, 770, &format!("{n} Part"))])
+        .collect();
+    let mut contents: Vec<&[String]> = vec![&[]; 12];
+    for (i, title) in titles.iter().enumerate() {
+        contents[2 * i] = title;
+    }
+    assert_eq!(levels(&headed(&contents)).len(), 3);
+}
+
+#[test]
+fn lone_heading_on_a_page_joins_its_number() {
+    let opening = [t(18, 50, 500, "1"), t(18, 90, 500, "Introduction")].concat();
+    let text = [t(10, 50, 500, "a line of plain body text")].concat();
+    let out = export(&pages(&[opening, text.repeat(3)]));
+    assert_eq!(out[0].nodes, [h(1, "1 Introduction")]);
+}
+
+#[test]
+fn unnumbered_bold_heading_is_not_below_a_regular_one_of_its_size() {
+    let regular = [t(14, 50, 650, "1.1 Alpha"), tb(14, 50, 550, "Notes")];
+    let want = [(2, "1.1 Alpha"), (1, "Notes")];
+    assert_eq!(levels(&headed(&[&regular])), at(&want));
+    let bold = [tb(14, 50, 650, "1.1 Alpha"), t(14, 50, 550, "Notes")];
+    let want = [(2, "1.1 Alpha"), (3, "Notes")];
+    assert_eq!(levels(&headed(&[&bold])), at(&want));
+}
+
+#[test]
+fn large_bold_titles_side_by_side_keep_their_look() {
+    let lines = [
+        tb(18, 50, 650, "One"),
+        tb(18, 250, 650, "Two"),
+        tb(18, 450, 650, "Three"),
+        t(18, 50, 550, "Regular"),
+    ];
+    let want = [(1, "One"), (1, "Two"), (1, "Three"), (2, "Regular")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn numbers_without_a_scheme_do_not_set_levels() {
+    let chapter = |s| t(18, 50, 650, s);
+    let section = |s| t(14, 50, 550, s);
+    let step = |y, s| tb(10, 50, y, s);
+    let first = [
+        chapter("Setup"),
+        section("Paper"),
+        step(450, "1. Open the lid"),
+        step(350, "2. Add paper"),
+    ];
+    let steps = [
+        (1, "Setup"),
+        (2, "Paper"),
+        (3, "1. Open the lid"),
+        (3, "2. Add paper"),
+    ];
+    // One procedure, then one that starts again.
+    let doc = headed(&[&first, &[chapter("Care")]]);
+    assert_eq!(levels(&doc), at(&[&steps[..], &[(1, "Care")]].concat()));
+    let doc = headed(&[&first, &[step(450, "1. Wipe it")]]);
+    assert_eq!(
+        levels(&doc),
+        at(&[&steps[..], &[(3, "1. Wipe it")]].concat())
+    );
+
+    let doc = headed(&[&first[..3], &[]]);
+    assert_eq!(levels(&doc), at(&steps[..3]));
+
+    let radio = [
+        chapter("Setup"),
+        section("Radio"),
+        step(450, "2.4 GHz band"),
+    ];
+    let want = [(1, "Setup"), (2, "Radio"), (3, "2.4 GHz band")];
+    assert_eq!(levels(&headed(&[&radio, &[]])), at(&want));
+    let again = [step(450, "2.4 GHz band")];
+    let want = [&want[..], &want[2..]].concat();
+    assert_eq!(levels(&headed(&[&radio, &again])), at(&want));
+
+    let numbered = [chapter("1 Setup"), step(450, "1. Open the lid")];
+    let want = [(1, "1 Setup"), (2, "1. Open the lid")];
+    assert_eq!(levels(&headed(&[&numbered, &[]])), at(&want));
+}
+
+#[test]
+fn rising_section_numbers_set_levels() {
+    let first = [
+        t(30, 50, 650, "Cover"),
+        t(18, 50, 550, "Subtitle"),
+        t(14, 50, 450, "1 Alpha"),
+    ];
+    let second = [t(14, 50, 650, "3 Beta"), t(14, 50, 450, "A. Gamma")];
+    let want = [
+        (1, "Cover"),
+        (1, "Subtitle"),
+        (1, "1 Alpha"),
+        (1, "3 Beta"),
+        (1, "A. Gamma"),
+    ];
+    assert_eq!(levels(&headed(&[&first, &second])), at(&want));
+}
+
+#[test]
+fn steps_do_not_hide_the_section_numbers() {
+    let first = [
+        t(30, 50, 650, "Cover"),
+        t(14, 50, 550, "3.1 Alpha"),
+        tb(10, 50, 450, "1. Open the lid"),
+    ];
+    let second = [t(14, 50, 650, "3.2 Beta"), tb(10, 50, 450, "1. Shut it")];
+    let out = levels(&headed(&[&first, &second]));
+    let sections: Vec<_> = out.iter().filter(|(_, s)| s.starts_with('3')).collect();
+    assert_eq!(
+        sections,
+        [&(2, "3.1 Alpha".into()), &(2, "3.2 Beta".into())]
+    );
+}
+
+#[test]
+fn one_page_trusts_its_only_section_number() {
+    let lines = [t(14, 50, 650, "3.1 Alpha"), tb(10, 50, 450, "Notes")];
+    let want = [(2, "3.1 Alpha"), (3, "Notes")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
 }
