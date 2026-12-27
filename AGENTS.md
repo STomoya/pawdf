@@ -64,7 +64,8 @@ cargo +nightly fuzz run <target>
 - `pawdf_core`: lexer, object model, stream filters, xref, encryption (standard security handler), content-stream tokenizing, text-string decoding, diagnostics.
 - `pawdf_reader`: document- and page-level API built on `pawdf_core`: content interpretation (glyphs, paths, images, clips), fonts and CMaps, annotations, AcroForm, outlines and destinations, structure tree, optional content.
 - `pawdf_layout`: layout analysis on `pawdf_reader` output: words, lines, blocks (`pdfminer`, a port of pdfminer.six) and tables (`table`: tagged, ruled, borderless). One module per algorithm family.
-- Dependencies flow one way: `pawdf_pyo3` → `pawdf_layout` → `pawdf_reader` → `pawdf_core`.
+- `pawdf_export`: HTML and Markdown output. Builds one document tree per page (`tagged` or `untagged` path), drops running headers and footers, and writes it with one writer per format.
+- Dependencies flow one way: `pawdf_pyo3` → `pawdf_export` → `pawdf_layout` → `pawdf_reader` → `pawdf_core`.
 - Keep the binding thin. All parsing logic lives in the pure Rust crates. `pawdf_pyo3` only converts types and errors. `python/pawdf` only re-exports, provides type stubs, and adds small Pythonic conveniences (context managers, `__repr__`).
 - Core APIs take bytes (`&[u8]` or an owned buffer). File I/O and memory-mapping stay at the edges (the binding or the caller).
 - Load objects lazily through the xref. Do not parse the whole file up front.
