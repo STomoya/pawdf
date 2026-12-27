@@ -76,6 +76,19 @@ pub(crate) fn marker(label: &str) -> Option<bool> {
     }
 }
 
+/// The text of a list item without the bullet written into it, which the list's own replaces.
+pub(crate) fn without_bullet(text: &str) -> &str {
+    let bullet = |c: char| {
+        matches!(c,
+            '-' | '*' | '\u{b7}' | '\u{2013}' | '\u{2014}' | '\u{2022}' | '\u{2023}' | '\u{2043}'
+            | '\u{2219}' | '\u{25a0}'..='\u{25ff}' | '\u{2700}'..='\u{27bf}'
+            // Where symbol fonts put their bullets.
+            | '\u{f000}'..='\u{f0ff}')
+    };
+    let rest = text.strip_prefix(bullet).and_then(|r| r.strip_prefix(' '));
+    rest.unwrap_or(text)
+}
+
 /// Whether `s` is only a page number: `12`, `- 12 -`, `Page 12`, `12 of 40`, `xii`.
 pub(crate) fn is_page_number(s: &str) -> bool {
     let lower = s.to_lowercase();
@@ -127,6 +140,21 @@ mod tests {
         }
         for label in ["Article 5", "API", "civil", "第1条"] {
             assert_eq!(marker(label), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn bullets() {
+        for (text, want) in [
+            ("\u{2022} one", "one"),
+            ("\u{f0b7} one", "one"),
+            ("- one", "one"),
+            ("-3 degrees", "-3 degrees"),
+            ("o gato", "o gato"),
+            ("$ 5", "$ 5"),
+            ("\u{2022}", "\u{2022}"),
+        ] {
+            assert_eq!(without_bullet(text), want, "{text}");
         }
     }
 

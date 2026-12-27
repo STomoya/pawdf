@@ -14,9 +14,10 @@ mod untagged;
 use std::fmt;
 
 use pawdf_layout::pdfminer::Params;
-use pawdf_reader::{Document, Page, StructTree};
+use pawdf_reader::{Document, Page};
 
 use draft::{Draft, Headings};
+use tagged::Tree;
 
 pub use html::html;
 pub use markdown::markdown;
@@ -72,13 +73,13 @@ impl From<pawdf_layout::Error> for Error {
 /// page numbers go to [`PageExport::removed`], and headings are ranked by the sizes used across the
 /// document. Recoveries made reading the structure tree are reported on the first page.
 pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Error> {
-    let tree = doc.structure_tree();
+    let tree = Tree::new(doc.structure_tree());
     let mut drafts = Vec::with_capacity(doc.page_count());
     for i in 0..doc.page_count() {
         drafts.push(draft(&doc.page(i)?, &tree, options)?);
     }
     if let Some(first) = drafts.first_mut() {
-        first.diagnostics.splice(0..0, tree.diagnostics);
+        first.diagnostics.splice(0..0, tree.tree.diagnostics);
     }
     let removed = running::remove(&mut drafts);
     let headings = Headings::new(&drafts);
@@ -95,14 +96,14 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
 /// and footers stay in. The document's structure tree is read on every call, so use [`document`]
 /// for many pages.
 pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
-    let tree = page.document().structure_tree();
+    let tree = Tree::new(page.document().structure_tree());
     let mut draft = draft(page, &tree, options)?;
-    draft.diagnostics.splice(0..0, tree.diagnostics);
+    draft.diagnostics.splice(0..0, tree.tree.diagnostics);
     let headings = Headings::new(std::slice::from_ref(&draft));
     Ok(draft.finish(&headings))
 }
 
-fn draft(page: &Page, tree: &StructTree, options: &Options) -> Result<Draft, Error> {
+fn draft(page: &Page, tree: &Tree, options: &Options) -> Result<Draft, Error> {
     let mut content = page.content();
     match tagged::draft(&mut content, tree, page, &options.params)? {
         Some(draft) => Ok(draft),

@@ -193,3 +193,18 @@ fn sparse_or_huge_tables_stay_small() {
         assert!(html(&[t]).len() < 1 << 20);
     }
 }
+
+#[test]
+fn markdown_text_cannot_open_a_tag() {
+    let t = table(1, 1, vec![cell(0, 0, "</td>")]);
+    for (node, want) in [
+        (p("List<String> x"), "List\\<String> x"),
+        (h(1, "<b>"), "# \\<b>"),
+        (p("<!-- x -->"), "\\<!-- x -->"),
+        (p("a < b > c <3"), "a < b > c <3"),
+        (p("a<b"), "a<b"),
+        (t, "|  |\n|---|\n| \\</td> |"),
+    ] {
+        assert_eq!(markdown(&[node]), want);
+    }
+}

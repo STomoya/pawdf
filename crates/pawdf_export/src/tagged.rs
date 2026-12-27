@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pawdf_layout::Layout;
-use pawdf_layout::pdfminer::{self, Params};
+use pawdf_layout::pdfminer::Params;
 use pawdf_layout::table;
 use pawdf_reader::{
     Diagnostic, MarkedContentRef, Page, PageContent, Path, Point, Rect, Segment, StructElement,
@@ -13,19 +13,81 @@ use pawdf_reader::{
 
 use crate::Error;
 use crate::draft::{self, Draft, Item, Kind};
-use crate::text::{clean, join_lines, marker};
+use crate::text::{clean, join_lines, marker, without_bullet};
 use crate::tree::{Cell, Node, Table};
+
+/// The structure tree, and which pages each element's content is on, so that reading a page does
+/// not visit the whole tree.
+pub(crate) struct Tree {
+    pub tree: StructTree,
+    /// The first and last page under each element, by its address. Elements without any are left
+    /// out.
+    pages: HashMap<*const StructElement, (usize, usize)>,
+}
+
+impl Tree {
+    pub(crate) fn new(tree: StructTree) -> Self {
+        let mut pages = HashMap::new();
+        for e in &tree.roots {
+            add_pages(e, &mut pages);
+        }
+        Tree { tree, pages }
+    }
+
+    fn is_on(&self, e: &Arc<StructElement>, page: usize) -> bool {
+        let pages = self.pages.get(&Arc::as_ptr(e));
+        pages.is_some_and(|(first, last)| (*first..=*last).contains(&page))
+    }
+
+    /// The children of `e`, without elements that have nothing on `page`.
+    fn kids<'a>(
+        &'a self,
+        e: &'a StructElement,
+        page: usize,
+    ) -> impl Iterator<Item = &'a StructKid> {
+        e.children.iter().filter(move |k| match k {
+            StructKid::Element(e) => self.is_on(e, page),
+            _ => true,
+        })
+    }
+}
+
+fn add_pages(
+    e: &Arc<StructElement>,
+    out: &mut HashMap<*const StructElement, (usize, usize)>,
+) -> Option<(usize, usize)> {
+    let mut pages: Option<(usize, usize)> = None;
+    for k in &e.children {
+        let of = match k {
+            StructKid::Element(e) => add_pages(e, out),
+            StructKid::MarkedContent(m) => m.page.map(|p| (p, p)),
+            StructKid::Object(_) => None,
+        };
+        pages = match (pages, of) {
+            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+            (a, b) => a.or(b),
+        };
+    }
+    // An element without content can still have a page, for its `/ActualText`.
+    let pages = pages.or(e.page.map(|p| (p, p)))?;
+    out.insert(Arc::as_ptr(e), pages);
+    Some(pages)
+}
 
 /// `None`, with `content` untouched, when no element points at content on this page.
 pub(crate) fn draft(
     content: &mut PageContent,
-    tree: &StructTree,
+    tree: &Tree,
     page: &Page,
     params: &Params,
 ) -> Result<Option<Draft>, Error> {
     let mut keys = HashSet::new();
-    for e in &tree.roots {
-        references(e, page.index(), &mut keys);
+    let roots = || {
+        let roots = tree.tree.roots.iter();
+        roots.filter(|e| tree.is_on(e, page.index()))
+    };
+    for e in roots() {
+        references(tree, e, page.index(), &mut keys);
     }
     let mut sequences: HashMap<Key, Vec<usize>> = HashMap::new();
     let mut owner = vec![None; content.glyphs.len()];
@@ -53,6 +115,7 @@ pub(crate) fn draft(
         }
     }
     let mut walk = Walk {
+        tree,
         page,
         params,
         sequences,
@@ -66,7 +129,7 @@ pub(crate) fn draft(
         diagnostics,
     };
     let mut flow = Flow::default();
-    for e in &tree.roots {
+    for e in roots() {
         walk.element(e, &mut flow, 0)?;
     }
     walk.close(&mut flow);
@@ -83,10 +146,10 @@ fn key(m: &MarkedContentRef) -> Key {
 
 /// The marked content of `page` under `e`. Recursion is bounded by the reader's depth limit, as
 /// for every walk here.
-fn references(e: &StructElement, page: usize, out: &mut HashSet<Key>) {
-    for k in &e.children {
+fn references(tree: &Tree, e: &StructElement, page: usize, out: &mut HashSet<Key>) {
+    for k in tree.kids(e, page) {
         match k {
-            StructKid::Element(e) => references(e, page, out),
+            StructKid::Element(e) => references(tree, e, page, out),
             StructKid::MarkedContent(m) if m.page == Some(page) => {
                 out.insert(key(m));
             }
@@ -230,6 +293,7 @@ struct Flow {
 }
 
 struct Walk<'a> {
+    tree: &'a Tree,
     content: &'a mut PageContent,
     page: &'a Page,
     params: &'a Params,
@@ -290,7 +354,7 @@ impl Walk<'_> {
     }
 
     fn kids(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) -> Result<(), Error> {
-        for k in &e.children {
+        for k in self.tree.kids(e, self.page.index()) {
             match k {
                 StructKid::Element(e) => self.element(e, flow, sects)?,
                 StructKid::MarkedContent(m) => self.read(m, flow),
@@ -447,7 +511,7 @@ impl Walk<'_> {
     fn list(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) -> Result<(), Error> {
         let mut items: Vec<Vec<Block>> = Vec::new();
         let mut ordered = None;
-        for k in &e.children {
+        for k in self.tree.kids(e, self.page.index()) {
             let k = match k {
                 StructKid::Element(k) => k,
                 StructKid::MarkedContent(m) => {
@@ -492,7 +556,7 @@ impl Walk<'_> {
     ) -> Result<(), Error> {
         let replaced = self.replaced;
         self.replace(e, flow);
-        for k in &e.children {
+        for k in self.tree.kids(e, self.page.index()) {
             match k {
                 StructKid::Element(k) if k.standard == "Lbl" => {
                     let mut label = Flow::default();
@@ -548,7 +612,7 @@ impl Walk<'_> {
         }
         self.close(flow);
         let bbox = found.bbox;
-        let table = self.cells(found);
+        let table = self.cells(found)?;
         if table.cells.iter().any(|c| !c.text.is_empty()) {
             let node = Node::Table(table);
             flow.blocks.push(Block::Node { node, bbox });
@@ -604,15 +668,17 @@ impl Walk<'_> {
     }
 
     /// Marks the table's glyphs as placed, and numbers its rows from the first one here.
-    fn cells(&mut self, t: table::Table) -> Table {
+    fn cells(&mut self, t: table::Table) -> Result<Table, Error> {
+        let layouts: Vec<_> = t.cells.iter().map(|c| &c.layout).collect();
+        let (page, params) = (self.page, self.params);
+        let texts = draft::cell_texts(&layouts, self.content, page, params, &mut self.diagnostics)?;
         let mut rows: Vec<usize> = t.cells.iter().map(|c| c.row).collect();
         rows.dedup();
         let at = |row: usize| rows.partition_point(|r| *r < row);
         let mut cells = Vec::with_capacity(t.cells.len());
-        for c in t.cells {
-            let lines = c.layout.blocks.iter().flat_map(|b| &b.lines);
-            for g in lines.flat_map(|l| &l.glyphs) {
-                self.consumed[*g] = true;
+        for (c, text) in t.cells.into_iter().zip(texts) {
+            for g in draft::layout_glyphs(&c.layout) {
+                self.consumed[g] = true;
             }
             let row = at(c.row);
             cells.push(Cell {
@@ -621,24 +687,22 @@ impl Walk<'_> {
                 row_span: at(c.row.saturating_add(c.row_span)) - row,
                 col_span: c.col_span,
                 header: c.header,
-                text: draft::cell_text(&c.layout),
+                text,
             });
             draft::add_diagnostics(&mut self.diagnostics, c.layout.diagnostics);
         }
-        Table {
+        Ok(Table {
             rows: rows.len(),
             cols: t.cols,
             cells,
-        }
+        })
     }
 
     /// Groups the collected glyphs, and adds what no element reached.
     fn finish(mut self, blocks: Vec<Block>) -> Result<Draft, Error> {
         let page = self.page;
-        let (media, rotate) = (page.media_box(), page.rotate());
-        let (layouts, found) =
-            pdfminer::analyze_sets(self.content, media, rotate, &self.sets, self.params)?;
-        draft::add_diagnostics(&mut self.diagnostics, found);
+        let diagnostics = &mut self.diagnostics;
+        let layouts = draft::group(self.content, page, self.params, &self.sets, diagnostics)?;
         let mut items: Vec<Item> = blocks
             .into_iter()
             .filter_map(|b| self.fill(b, &layouts))
@@ -647,9 +711,6 @@ impl Walk<'_> {
                 kind: Kind::Node(node),
             })
             .collect();
-        for l in layouts {
-            draft::add_diagnostics(&mut self.diagnostics, l.diagnostics);
-        }
         for (g, consumed) in self.content.glyphs.iter_mut().zip(&self.consumed) {
             g.hidden |= consumed;
         }
@@ -676,7 +737,7 @@ impl Walk<'_> {
     }
 
     /// The finished node and its box; `None` when it has no content.
-    fn fill(&self, block: Block, layouts: &[Layout]) -> Option<(Node, Option<Rect>)> {
+    fn fill(&self, block: Block, layouts: &[Vec<Layout>]) -> Option<(Node, Option<Rect>)> {
         match block {
             Block::Text { level, parts } => {
                 let mut lines: Vec<&str> = Vec::new();
@@ -684,7 +745,11 @@ impl Walk<'_> {
                 for part in &parts {
                     match part {
                         Part::Set(i) => {
-                            let blocks = layouts.get(*i).into_iter().flat_map(|l| &l.blocks);
+                            let blocks = layouts
+                                .get(*i)
+                                .into_iter()
+                                .flatten()
+                                .flat_map(|l| &l.blocks);
                             lines.extend(blocks.flat_map(|b| &b.lines).map(|l| l.text.as_str()));
                             let set = self.sets[*i].iter().copied();
                             let display = self.page.display_matrix();
@@ -710,7 +775,12 @@ impl Walk<'_> {
                 for item in items {
                     let mut nodes = Vec::new();
                     for (node, here) in item.into_iter().filter_map(|b| self.fill(b, layouts)) {
-                        nodes.push(node);
+                        nodes.push(match node {
+                            Node::Paragraph { text } if nodes.is_empty() => Node::Paragraph {
+                                text: without_bullet(&text).to_owned(),
+                            },
+                            _ => node,
+                        });
                         bbox = here.into_iter().chain(bbox).reduce(draft::union);
                     }
                     if !nodes.is_empty() {

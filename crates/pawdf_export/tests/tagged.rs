@@ -232,3 +232,30 @@ fn page_without_reached_content_takes_the_untagged_path() {
     let want = [h(1, "Big Title"), p("a longer line of body")];
     assert_eq!(export(&d, 1).nodes, want);
 }
+
+#[test]
+fn bullet_in_an_unlabelled_item_is_dropped() {
+    let c = [line(0, "- one"), line(1, "a\\) two"), line(2, "-3 degrees")];
+    let li = |mcid| el("LI", vec![el("LBody", vec![Mc(0, mcid)])]);
+    let want = "<ul><li>one</li><li>a) two</li><li>-3 degrees</li></ul>";
+    assert_eq!(page(&c, vec![el("L", vec![li(0), li(1), li(2)])]), want);
+}
+
+#[test]
+fn turned_text_in_an_element_is_read_upright() {
+    let c = [m(0, "BT /F1 1 Tf 0 20 -20 0 30 300 Tm (side text) Tj ET ")];
+    assert_eq!(page(&c, vec![el("P", vec![Mc(0, 0)])]), "<p>side text</p>");
+}
+
+#[test]
+fn numbered_list_stays_numbered_on_its_next_page() {
+    let page = |label: &str, text| [line(0, label), line(1, text)].concat();
+    let (first, second) = (page("1.", "one"), page("2.", "two"));
+    let li = |i| {
+        let kid = |role, mcid| el(role, vec![Mc(i, mcid)]);
+        el("LI", vec![kid("Lbl", 0), kid("LBody", 1)])
+    };
+    let doc = common::tagged(&[&first, &second], vec![el("L", vec![li(0), li(1)])]);
+    let second = html(&common::export(&doc, 1).nodes);
+    assert_eq!(second, "<ol><li>two</li></ol>");
+}

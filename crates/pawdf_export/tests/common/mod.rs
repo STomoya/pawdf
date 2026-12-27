@@ -16,6 +16,11 @@ pub fn page_num(i: usize) -> usize {
 /// image `/Im1` and an 8 × 8 one `/Im2`. `catalog` is added to the catalog; `extra` holds
 /// objects from 100.
 pub fn doc(pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
+    rotated(0, pages, catalog, extra)
+}
+
+/// As [`doc`], with pages shown turned by `rotate` degrees.
+pub fn rotated(rotate: u32, pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
     let image = |side: usize| {
         let dict = format!(
             "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace /DeviceGray /BitsPerComponent 8"
@@ -32,7 +37,11 @@ pub fn doc(pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
         ),
         (
             2,
-            format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()).into(),
+            format!(
+                "<< /Type /Pages /Rotate {rotate} /Kids [{kids}] /Count {} >>",
+                pages.len()
+            )
+            .into(),
         ),
         (
             3,

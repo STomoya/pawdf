@@ -16,12 +16,15 @@ pub fn markdown(nodes: &[Node]) -> String {
 fn node(n: &Node) -> String {
     match n {
         Node::Heading { level, text } => {
-            format!("{} {text}", "#".repeat(usize::from(*level)))
+            format!("{} {}", "#".repeat(usize::from(*level)), escape_tags(text))
         }
-        Node::Paragraph { text } => match block_start(text) {
-            Some(at) => format!("{}\\{}", &text[..at], &text[at..]),
-            None => text.clone(),
-        },
+        Node::Paragraph { text } => {
+            let text = escape_tags(text);
+            match block_start(&text) {
+                Some(at) => format!("{}\\{}", &text[..at], &text[at..]),
+                None => text,
+            }
+        }
         Node::List { ordered, items } => {
             let items: Vec<String> = items
                 .iter()
@@ -38,7 +41,7 @@ fn node(n: &Node) -> String {
         }
         Node::Table(t) => pipe_table(t).unwrap_or_else(|| html(std::slice::from_ref(n))),
         Node::Image { index, alt, .. } => {
-            let alt = escape(alt.as_deref().unwrap_or_default(), &['\\', '[', ']']);
+            let alt = escape(alt.as_deref().unwrap_or_default(), &['\\', '[', ']', '<']);
             match index {
                 Some(i) => format!("![{alt}](pawdf:image/{i})"),
                 None => format!("![{alt}](pawdf:figure)"),
@@ -106,6 +109,26 @@ fn escape(text: &str, special: &[char]) -> String {
     out
 }
 
+/// Escapes each `<` that could open a tag or a comment, which would hide the text after it.
+fn escape_tags(text: &str) -> String {
+    let last = text.rfind('>').unwrap_or(0);
+    let mut out = String::with_capacity(text.len());
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        let next = text[i + c.len_utf8()..].chars().next();
+        let opens = c == '<'
+            && next.is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?'))
+            // At the start of a block, one that is never closed counts too.
+            && (i == 0 || i < last);
+        if opens && !escaped {
+            out.push('\\');
+        }
+        escaped = c == '\\' && !escaped;
+        out.push(c);
+    }
+    out
+}
+
 /// `None` when a pipe table cannot express it, or would be mostly empty cells.
 fn pipe_table(t: &Table) -> Option<String> {
     let headed = t.cells.iter().any(|c| c.header);
@@ -121,7 +144,7 @@ fn pipe_table(t: &Table) -> Option<String> {
         if c.row >= t.rows || c.col >= t.cols {
             return None;
         }
-        *grid.get_mut(c.row * t.cols + c.col)? = escape(&c.text, &['|']);
+        *grid.get_mut(c.row * t.cols + c.col)? = escape_tags(&escape(&c.text, &['|']));
     }
     let rule = format!("|{}", "---|".repeat(t.cols));
     let mut lines = Vec::new();

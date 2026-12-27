@@ -195,3 +195,81 @@ fn decoration_is_skipped() {
     let found = images(&export(&c));
     assert_eq!(found.iter().map(|i| i.0).collect::<Vec<_>>(), [Some(3)]);
 }
+
+#[test]
+fn turned_text_is_read_upright_and_is_no_heading() {
+    let stamp = |matrix: &str| format!("BT /F1 1 Tf {matrix} Tm (side stamp text) Tj ET ");
+    for matrix in [
+        "0 20 -20 0 30 300",
+        "0 -20 20 0 30 700",
+        "-20 0 0 -20 500 300",
+    ] {
+        let out = export(&[stamp(matrix), body(90, 700, 3)].concat());
+        assert!(out.nodes.contains(&p("side stamp text")), "{out:?}");
+        assert_eq!(out.nodes.len(), 2, "{out:?}");
+    }
+}
+
+#[test]
+fn grid_of_turned_text_is_not_a_table() {
+    let word = |x, y| format!("BT /F1 1 Tf 0 6 -6 0 {x} {y} Tm (word) Tj ET ");
+    let c = [GRID, &word(100, 402), &word(200, 422), &body(50, 700, 2)].concat();
+    let out = html(&export(&c).nodes);
+    assert!(!out.contains("<table>"), "{out}");
+    assert_eq!(out.matches("word").count(), 2, "{out}");
+}
+
+#[test]
+fn heading_tight_above_its_paragraph_is_split_off() {
+    let c = [t(14, 50, 700, "Section title"), body(50, 687, 3)].concat();
+    let out = export(&c);
+    assert_eq!(out.nodes[0], h(1, "Section title"));
+    assert_eq!(out.nodes.len(), 2, "{out:?}");
+}
+
+/// Shows `s` going up the page from `(x, y)`.
+fn up(size: u32, x: u32, y: u32, s: &str) -> String {
+    format!("BT /F1 1 Tf 0 {size} -{size} 0 {x} {y} Tm ({s}) Tj ET ")
+}
+
+#[test]
+fn sideways_page_keeps_its_reading_order() {
+    let long = "a second line that is much longer";
+    let c = [
+        up(10, 100, 50, "first"),
+        up(10, 300, 50, long),
+        up(10, 500, 50, "third"),
+    ];
+    let want = [p("first"), p(long), p("third")];
+    assert_eq!(export(&c.concat()).nodes, want);
+}
+
+#[test]
+fn text_upright_on_a_rotated_page_is_not_turned() {
+    let c = [
+        up(24, 100, 50, "Big Title"),
+        up(10, 200, 50, "a line of plain body text"),
+    ]
+    .concat();
+    let out = common::export(&common::rotated(90, &[&c], "", &[]), 0);
+    assert_eq!(
+        out.nodes,
+        [h(1, "Big Title"), p("a line of plain body text")]
+    );
+}
+
+#[test]
+fn turned_table_header_is_read_upright() {
+    let c = [
+        &GRID.replace("440", "480"),
+        &up(8, 70, 425, "turned"),
+        &t(10, 155, 425, "other header"),
+        &t(10, 55, 405, "left cell"),
+        &t(10, 155, 405, "right cell"),
+    ];
+    let c: String = c.map(String::as_str).concat();
+    let [Node::Table(t)] = &export(&c).nodes[..] else {
+        panic!("{:?}", export(&c));
+    };
+    assert_eq!(t.cells[0].text, "turned");
+}

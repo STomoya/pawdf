@@ -4,9 +4,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pawdf_layout::Layout;
 use pawdf_layout::pdfminer::{self, Params};
-use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect};
+use pawdf_layout::{Layout, Line};
+use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
 
 use crate::Error;
 use crate::text::join_lines;
@@ -65,13 +65,84 @@ fn size(g: &Glyph) -> Option<u32> {
 }
 
 pub(crate) fn sizes(content: &PageContent) -> Sizes {
+    count_sizes(content.glyphs.iter().filter(|g| !g.hidden))
+}
+
+fn count_sizes<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Sizes {
     let mut out = Sizes::new();
-    for g in content.glyphs.iter().filter(|g| !g.hidden) {
+    for g in glyphs {
         if let Some(s) = size(g) {
             *out.entry(s).or_default() += g.text.chars().count();
         }
     }
     out
+}
+
+/// The size of most characters, the smaller one of equals; 0 without any.
+fn main_size(sizes: &Sizes) -> u32 {
+    let most = sizes.iter().max_by_key(|(s, n)| (**n, Reverse(**s)));
+    most.map_or(0, |(s, _)| *s)
+}
+
+/// The page rotation under which the glyph would be upright. Text at any other angle counts as
+/// upright on the page as it is.
+fn upright(g: &Glyph, page: &Page) -> Rotation {
+    let (a, b) = (g.matrix.a, g.matrix.b);
+    if a.abs() > 10. * b.abs() {
+        match a > 0. {
+            true => Rotation::R0,
+            false => Rotation::R180,
+        }
+    } else if b.abs() > 10. * a.abs() {
+        match b > 0. {
+            true => Rotation::R90,
+            false => Rotation::R270,
+        }
+    } else {
+        page.rotate()
+    }
+}
+
+pub(crate) fn is_turned(g: &Glyph, page: &Page) -> bool {
+    upright(g, page) != page.rotate()
+}
+
+/// Groups each set of glyphs, those of each direction on their own: layout analysis reads turned
+/// text as a column of single letters. Each set's first layout is of its upright text.
+pub(crate) fn group(
+    content: &PageContent,
+    page: &Page,
+    params: &Params,
+    sets: &[Vec<usize>],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Vec<Vec<Layout>>, Error> {
+    let mut out: Vec<Vec<Layout>> = sets.iter().map(|_| Vec::new()).collect();
+    let mut directions = vec![page.rotate()];
+    for g in content.glyphs.iter().filter(|g| !g.hidden) {
+        let d = upright(g, page);
+        if !directions.contains(&d) {
+            directions.push(d);
+        }
+    }
+    for d in directions {
+        let facing = |g: &usize| {
+            content
+                .glyphs
+                .get(*g)
+                .is_some_and(|g| upright(g, page) == d)
+        };
+        let sets: Vec<Vec<usize>> = sets
+            .iter()
+            .map(|s| s.iter().copied().filter(facing).collect())
+            .collect();
+        let (layouts, found) = pdfminer::analyze_sets(content, page.media_box(), d, &sets, params)?;
+        add_diagnostics(diagnostics, found);
+        for (out, mut layout) in out.iter_mut().zip(layouts) {
+            add_diagnostics(diagnostics, std::mem::take(&mut layout.diagnostics));
+            out.push(layout);
+        }
+    }
+    Ok(out)
 }
 
 /// Gives each span with `/ActualText` that text (§14.9.4). Its first visible glyph takes all of
@@ -130,44 +201,98 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
     }
 }
 
-/// The page's visible text, one item per layout block, in reading order.
+/// The page's visible text in reading order: one item per layout block, or more where a heading is
+/// set tight against other text.
 pub(crate) fn text_items(
     content: &PageContent,
     page: &Page,
     params: &Params,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Item>, Error> {
-    let Layout {
-        blocks,
-        diagnostics: found,
-    } = pdfminer::analyze(content, page.media_box(), page.rotate(), params)?;
-    add_diagnostics(diagnostics, found);
-    let display = page.display_matrix();
-    let items = blocks.iter().filter_map(|b| {
-        let text = join_lines(b.lines.iter().map(|l| l.text.as_str()));
-        if text.is_empty() {
-            return None;
-        }
-        let glyphs = || b.lines.iter().flat_map(|l| l.glyphs.iter().copied());
-        Some(Item {
-            bbox: glyphs_box(content, &display, glyphs()),
-            kind: Kind::Text {
-                text,
-                lines: b.lines.len(),
-                size: glyphs()
-                    .filter_map(|g| size(content.glyphs.get(g)?))
-                    .min()
-                    .unwrap_or(0),
-            },
-        })
-    });
-    Ok(items.collect())
+    let all = (0..content.glyphs.len()).collect();
+    let layouts = group(content, page, params, &[all], diagnostics)?;
+    let body = main_size(&sizes(content));
+    let same = |a: &Line, b: &Line| {
+        let (a, b) = (large(a, content, body), large(b, content, body));
+        a == b || a.max(b) < HEADING_SCALE * a.min(b)
+    };
+    let mut items = Vec::new();
+    for (i, layout) in layouts.iter().flatten().enumerate() {
+        let parts = layout.blocks.iter().flat_map(|b| b.lines.chunk_by(same));
+        let found = parts.filter_map(|lines| text_item(lines, content, page, i > 0));
+        insert_run(&mut items, found.collect());
+    }
+    Ok(items)
 }
 
-/// A cell's text on one line.
-pub(crate) fn cell_text(layout: &Layout) -> String {
-    let lines = layout.blocks.iter().flat_map(|b| &b.lines);
-    join_lines(lines.map(|l| l.text.as_str()))
+/// The size of a line that could be a heading over `body` text, else 0.
+fn large(line: &Line, content: &PageContent, body: u32) -> f64 {
+    let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
+    let size = f64::from(main_size(&count_sizes(glyphs)));
+    match size >= HEADING_SCALE * f64::from(body) && has_word(&line.text) {
+        true => size,
+        false => 0.,
+    }
+}
+
+fn text_item(lines: &[Line], content: &PageContent, page: &Page, turned: bool) -> Option<Item> {
+    let text = join_lines(lines.iter().map(|l| l.text.as_str()));
+    if text.is_empty() {
+        return None;
+    }
+    let glyphs = || lines.iter().flat_map(|l| l.glyphs.iter().copied());
+    let least = glyphs().filter_map(|g| size(content.glyphs.get(g)?)).min();
+    Some(Item {
+        bbox: glyphs_box(content, &page.display_matrix(), glyphs()),
+        kind: Kind::Text {
+            text,
+            lines: lines.len(),
+            // Turned text is a stamp or an axis label, never a heading.
+            size: least.filter(|_| !turned).unwrap_or(0),
+        },
+    })
+}
+
+fn has_word(text: &str) -> bool {
+    let chars = text.chars().filter(|c| c.is_alphanumeric());
+    chars.take(HEADING_CHARS).count() == HEADING_CHARS
+}
+
+/// Each cell's text on one line.
+pub(crate) fn cell_texts(
+    cells: &[&Layout],
+    content: &PageContent,
+    page: &Page,
+    params: &Params,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Vec<String>, Error> {
+    let join = |layouts: &mut dyn Iterator<Item = &Layout>| {
+        let lines = layouts.flat_map(|l| &l.blocks).flat_map(|b| &b.lines);
+        join_lines(lines.map(|l| l.text.as_str()).collect::<Vec<_>>())
+    };
+    let mut texts: Vec<String> = cells.iter().map(|l| join(&mut [*l].into_iter())).collect();
+    let mut at = Vec::new();
+    let mut sets = Vec::new();
+    for (i, l) in cells.iter().enumerate() {
+        let set: Vec<usize> = layout_glyphs(l).collect();
+        let mut glyphs = set.iter().filter_map(|g| content.glyphs.get(*g));
+        if glyphs.any(|g| is_turned(g, page)) {
+            at.push(i);
+            sets.push(set);
+        }
+    }
+    if !sets.is_empty() {
+        let layouts = group(content, page, params, &sets, diagnostics)?;
+        for (i, l) in at.into_iter().zip(&layouts) {
+            texts[i] = join(&mut l.iter());
+        }
+    }
+    Ok(texts)
+}
+
+pub(crate) fn layout_glyphs(l: &Layout) -> impl Iterator<Item = usize> + '_ {
+    let lines = l.blocks.iter().flat_map(|b| &b.lines);
+    lines.flat_map(|l| l.glyphs.iter().copied())
 }
 
 fn area(r: &Rect) -> f64 {
@@ -224,6 +349,14 @@ pub(crate) fn insert(items: &mut Vec<Item>, new: Vec<Item>) {
     }
 }
 
+/// Puts items that follow each other in one place, by the box around them all.
+fn insert_run(items: &mut Vec<Item>, run: Vec<Item>) {
+    let boxes: Vec<_> = items.iter().map(|i| i.bbox).collect();
+    let around = run.iter().filter_map(|i| i.bbox).reduce(union);
+    let at = around.map_or(items.len(), |b| position(&boxes, &b));
+    items.splice(at..at, run);
+}
+
 /// Where `item` goes among boxes in reading order: next to the vertically nearest one that
 /// shares its column.
 fn position(boxes: &[Option<Rect>], item: &Rect) -> usize {
@@ -259,8 +392,7 @@ impl Headings {
         for (s, n) in drafts.iter().flat_map(|d| &d.sizes) {
             *sizes.entry(*s).or_default() += n;
         }
-        let most = sizes.iter().max_by_key(|(s, n)| (**n, Reverse(**s)));
-        let body = most.map_or(0, |(s, _)| *s);
+        let body = main_size(&sizes);
         let items = drafts.iter().flat_map(|d| &d.items);
         let found: BTreeSet<u32> = items.filter_map(|i| heading(&i.kind, body)).collect();
         Headings {
@@ -281,11 +413,10 @@ fn heading(kind: &Kind, body: u32) -> Option<u32> {
     let Kind::Text { text, lines, size } = kind else {
         return None;
     };
-    let chars = text.chars().filter(|c| c.is_alphanumeric());
     (*lines <= HEADING_LINES
         && f64::from(*size) >= HEADING_SCALE * f64::from(body)
-        && chars.take(HEADING_CHARS).count() == HEADING_CHARS)
-        .then_some(*size)
+        && has_word(text))
+    .then_some(*size)
 }
 
 impl Draft {
