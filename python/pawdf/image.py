@@ -1,0 +1,137 @@
+"""Images as Pillow images. Needs Pillow, which ``pip install pawdf[image]`` adds."""
+
+from __future__ import annotations
+
+import io
+from typing import TYPE_CHECKING
+
+try:
+    from PIL import Image as PILImage
+    from PIL import ImageChops
+except ImportError as e:
+    msg = 'pawdf.image needs Pillow; install it with: pip install pawdf[image]'
+    raise ImportError(msg) from e
+
+if TYPE_CHECKING:
+    from pawdf._core import Image, SoftMask
+
+__all__ = ['to_pil']
+
+# The reader sizes samples without a color space as one component.
+_COMPONENTS = {None: 1, 'gray': 1, 'cal_gray': 1, 'indexed': 1, 'rgb': 3, 'cal_rgb': 3, 'cmyk': 4}
+_MODES = {1: 'L', 3: 'RGB', 4: 'CMYK'}
+
+
+def to_pil(image: Image) -> PILImage.Image:
+    """Convert an image to a Pillow image of 8 bits per component.
+
+    The mode follows the image: ``'L'``, ``'RGB'``, ``'CMYK'``, ``'P'`` for indexed images, ``'1'``
+    for stencil masks, which are black where they paint. With a soft mask it is ``'LA'`` for gray
+    and ``'RGBA'`` for the rest; a mask of another size is resized to the image. ``/Decode`` is
+    applied. Colors are not managed: calibrated and ICC-based spaces are read as plain gray, RGB
+    or CMYK. Missing samples are zeros.
+
+    Args:
+        image: An image from ``PageContent.images``.
+
+    Returns:
+        The image as stored, without the placement, rotation or clipping of the page.
+
+    Raises:
+        ValueError: The image or its soft mask is CCITT or JBIG2 data, or its color space is one
+            that Pillow cannot show, such as Lab, Separation or DeviceN.
+        OSError: The JPEG or JPEG 2000 data is broken.
+        PIL.Image.DecompressionBombError: The image is over Pillow's size limit.
+    """
+    space, indexed = image.color_space, image.indexed
+    for name in (space, indexed[0] if indexed else None):
+        if name not in _COMPONENTS:
+            msg = f'unsupported color space: {name}'
+            raise ValueError(msg)
+    out = _open(image, _COMPONENTS[space])
+    if indexed and out.mode == 'L':
+        out = _palette(out, image, indexed)
+    else:
+        out = _decoded(out, image)
+    if image.image_mask:
+        return out.convert('1', dither=PILImage.Dither.NONE)
+    if image.smask:
+        alpha = _decoded(_open(image.smask, 1), image.smask).convert('L')
+        if out.mode not in {'L', 'LA'}:
+            out = out.convert('RGB')
+        out.putalpha(alpha if alpha.size == out.size else alpha.resize(out.size))
+    return out
+
+
+def _open(image: Image | SoftMask, components: int) -> PILImage.Image:
+    """The stored samples, one byte per component, before ``/Decode`` and not yet scaled up."""
+    if image.kind == 'samples':
+        return _samples(image, components)
+    if image.kind == 'jpeg':
+        out = PILImage.open(io.BytesIO(image.data), formats=['JPEG'])
+        # Pillow inverts every CMYK JPEG; a PDF asks for that with /Decode.
+        return ImageChops.invert(out) if out.mode == 'CMYK' else _loaded(out)
+    if image.kind == 'jpx':
+        out = _loaded(PILImage.open(io.BytesIO(image.data), formats=['JPEG2000']))
+        # Pillow's own conversion clips instead of scaling.
+        return PILImage.frombytes('L', out.size, out.tobytes()[1::2]) if out.mode == 'I;16' else out
+    msg = f'unsupported image data: {image.kind}'
+    raise ValueError(msg)
+
+
+def _loaded(image: PILImage.Image) -> PILImage.Image:
+    image.load()
+    return image
+
+
+def _samples(image: Image | SoftMask, components: int) -> PILImage.Image:
+    size = image.width, image.height
+    limit = PILImage.MAX_IMAGE_PIXELS
+    if limit is not None and size[0] * size[1] > 2 * limit:
+        msg = f'image size ({size[0]} x {size[1]}) exceeds the limit of {2 * limit} pixels'
+        raise PILImage.DecompressionBombError(msg)
+    row = size[0] * components
+    length = (row * image.bpc + 7) // 8 * size[1]
+    data = image.data[:length].ljust(length, b'\0')
+    if image.bpc == 16:  # noqa: PLR2004
+        data = data[::2]
+    elif image.bpc < 8:  # noqa: PLR2004
+        data = PILImage.frombytes('P', (row, size[1]), data, 'raw', f'P;{image.bpc}').tobytes()
+    return PILImage.frombytes(_MODES[components], size, data)
+
+
+def _decoded(out: PILImage.Image, image: Image | SoftMask) -> PILImage.Image:
+    if image.kind == 'jpx':  # §7.4.9: /Decode does not apply.
+        return out
+    bands = len(out.getbands())
+    pairs = _decode_pairs(image, bands) or [(0.0, 1.0)] * bands
+    return out.point([v for lo, hi in pairs for v in _table(image, lo * 255, hi * 255, 255)])
+
+
+def _palette(out: PILImage.Image, image: Image, indexed: tuple[str, int, bytes]) -> PILImage.Image:
+    base, last, lookup = indexed
+    top = _top(image)
+    [(lo, hi)] = (image.kind != 'jpx' and _decode_pairs(image, 1)) or [(0.0, float(top))]
+    out = PILImage.frombytes('P', out.size, out.tobytes().translate(bytes(_table(image, lo, hi, last))))
+    colors = PILImage.frombytes(_MODES[_COMPONENTS[base]], (last + 1, 1), lookup)
+    out.putpalette(colors.convert('RGB').tobytes())
+    return out
+
+
+def _decode_pairs(image: Image | SoftMask, bands: int) -> list[tuple[float, float]] | None:
+    decode = image.decode
+    if decode is None or len(decode) != 2 * bands:
+        return None
+    return list(zip(decode[::2], decode[1::2], strict=True))
+
+
+def _top(image: Image | SoftMask) -> int:
+    """The highest value of a stored sample; only the high byte of 16-bit ones is kept."""
+    return (1 << min(image.bpc, 8)) - 1 if image.kind == 'samples' else 255
+
+
+def _table(image: Image | SoftMask, lo: float, hi: float, last: int) -> list[int]:
+    """What each stored sample means, from `lo` to `hi`, kept within 0 to `last`."""
+    top = _top(image)
+    # In this order, max and min also turn a NaN into a number.
+    return [int(max(0.0, min(float(last), lo + (hi - lo) * min(v, top) / top)) + 0.5) for v in range(256)]
