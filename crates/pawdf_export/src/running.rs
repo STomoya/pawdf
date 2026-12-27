@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::draft::{Draft, Item, Kind, body, is_large};
+use crate::draft::{Draft, Item, Kind, body};
+use crate::headings::is_large;
 use crate::text::is_page_number;
 
 /// How much of the page height, at the top and at the bottom, can hold them.

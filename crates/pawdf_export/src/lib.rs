@@ -3,6 +3,7 @@
 #![warn(missing_docs)]
 
 mod draft;
+mod headings;
 mod html;
 mod markdown;
 mod running;
@@ -16,7 +17,8 @@ use std::fmt;
 use pawdf_layout::pdfminer::Params;
 use pawdf_reader::{Document, Page};
 
-use draft::{Draft, Headings};
+use draft::Draft;
+use headings::Headings;
 use tagged::Tree;
 
 pub use html::html;
