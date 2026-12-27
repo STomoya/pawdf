@@ -480,3 +480,26 @@ fn bold_title_with_slightly_smaller_words_is_a_heading() {
     let out = export(&[title, &body(50, 670, 3)].concat());
     assert_eq!(headings(&out), [&h(1, "Vectors coded")]);
 }
+
+#[test]
+fn bold_value_does_not_split_its_column() {
+    let c = [
+        t(10, 50, 700, "26.36"),
+        tb(10, 50, 688, "28.4"),
+        t(10, 50, 676, "27.3"),
+    ];
+    let out = export(&[c.concat(), body(50, 600, 3)].concat());
+    assert_eq!(out.nodes[0], p("26.36 28.4 27.3"));
+}
+
+#[test]
+fn number_tight_below_a_paragraph_joins_its_title() {
+    let c = [
+        body(50, 700, 3),
+        tb(10, 50, 664, "7.4.10 "),
+        tb(10, 110, 664, "Crypt filter"),
+        body(50, 600, 3),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(3, "7.4.10 Crypt filter")]);
+}

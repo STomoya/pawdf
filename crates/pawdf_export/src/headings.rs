@@ -42,10 +42,14 @@ pub(crate) enum Style {
 
 impl Style {
     pub(crate) fn new(text: &str, size: u32, bold: bool, body: u32) -> Self {
-        match has_word(text) {
-            true if is_large(size, body) => Style::Large(size),
-            true if bold && is_bold_size(size, body) => Style::Bold(size),
-            _ => Style::Plain,
+        // `28.4` is a table's value, but `7.4.10` waits for its title.
+        let is_heading = || has_letters(text) || number_depth(text.trim()).is_some_and(|d| d > 2);
+        if is_large(size, body) && has_word(text) {
+            Style::Large(size)
+        } else if bold && is_bold_size(size, body) && is_heading() {
+            Style::Bold(size)
+        } else {
+            Style::Plain
         }
     }
 
@@ -140,8 +144,12 @@ fn has_word(text: &str) -> bool {
 /// Whether bold text of the body's size reads like a heading, and not like a table's value, a
 /// caption or a line of a table of contents.
 fn is_bold_heading(text: &str) -> bool {
+    has_letters(text) && !is_caption(text) && !has_leader(text)
+}
+
+fn has_letters(text: &str) -> bool {
     let letters = text.chars().filter(|c| c.is_alphabetic());
-    letters.take(HEADING_CHARS).count() == HEADING_CHARS && !is_caption(text) && !has_leader(text)
+    letters.take(HEADING_CHARS).count() == HEADING_CHARS
 }
 
 fn is_caption(text: &str) -> bool {
