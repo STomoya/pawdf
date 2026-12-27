@@ -693,3 +693,52 @@ fn number_above_its_term_joins_it() {
     let want = [&h(2, "3.63 stream object"), &h(2, "3.64 string object")];
     assert_eq!(headings(&out), want, "{out:?}");
 }
+
+#[test]
+fn body_numbers_of_a_bold_document_do_not_join() {
+    let bold = body(50, 600, 6).replace("/F1", "/F2");
+    let c = [tb(10, 50, 700, "1"), tb(10, 85, 700, "apple"), bold];
+    let out = export(&c.concat());
+    assert_eq!(out.nodes[..2], [p("1"), p("apple")]);
+}
+
+#[test]
+fn numbers_after_a_space_count() {
+    let c = [
+        tb(10, 50, 700, " 3 The model"),
+        tb(10, 50, 688, " 3.1 Encoder"),
+        body(50, 600, 3),
+    ];
+    let out = export(&c.concat());
+    let want = [&h(1, "3 The model"), &h(2, "3.1 Encoder")];
+    assert_eq!(headings(&out), want, "{out:?}");
+}
+
+#[test]
+fn long_bold_texts_beside_a_heading_are_no_column_titles() {
+    let long = |x| -> String {
+        (0..5)
+            .map(|i| tb(10, x, 724 - 12 * i, "bold text"))
+            .collect()
+    };
+    let c = [
+        tb(10, 50, 700, "Results"),
+        long(250),
+        long(450),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
+}
+
+#[test]
+fn small_labels_beside_a_heading_are_no_column_titles() {
+    let c = [
+        tb(10, 50, 700, "Results"),
+        tb(8, 250, 700, "Label"),
+        tb(8, 450, 700, "Label"),
+        body(50, 600, 3),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
+}

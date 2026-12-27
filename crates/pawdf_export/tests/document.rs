@@ -344,3 +344,25 @@ fn lone_heading_on_a_page_joins_its_number() {
     let out = export(&pages(&[opening, text.repeat(3)]));
     assert_eq!(out[0].nodes, [h(1, "1 Introduction")]);
 }
+
+#[test]
+fn unnumbered_bold_heading_is_not_below_a_regular_one_of_its_size() {
+    let regular = [t(14, 50, 650, "1 Alpha"), tb(14, 50, 550, "Notes")];
+    let want = [(1, "1 Alpha"), (1, "Notes")];
+    assert_eq!(levels(&headed(&[&regular])), at(&want));
+    let bold = [tb(14, 50, 650, "1 Alpha"), t(14, 50, 550, "Notes")];
+    let want = [(1, "1 Alpha"), (2, "Notes")];
+    assert_eq!(levels(&headed(&[&bold])), at(&want));
+}
+
+#[test]
+fn large_bold_titles_side_by_side_keep_their_look() {
+    let lines = [
+        tb(18, 50, 650, "One"),
+        tb(18, 250, 650, "Two"),
+        tb(18, 450, 650, "Three"),
+        t(18, 50, 550, "Regular"),
+    ];
+    let want = [(1, "One"), (1, "Two"), (1, "Three"), (2, "Regular")];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}

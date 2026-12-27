@@ -143,12 +143,24 @@ fn is_text(lines: &[SetLine], start: usize, end: usize) -> bool {
 /// How a heading is set: its size, and whether it is bold.
 type Look = (u32, bool);
 
-/// Which text is a heading, from the text used across a set of pages.
-pub(crate) struct Headings {
+/// The text that headings stand out from.
+#[derive(Clone, Copy)]
+struct Body {
     /// The size of most characters.
-    body: u32,
+    size: u32,
     /// Whether bold sets text apart: most characters are not.
     bold: bool,
+}
+
+impl Body {
+    fn is_bold_apart(&self, size: u32, bold: bool) -> bool {
+        self.bold && bold && !is_large(size, self.size) && is_bold_size(size, self.size)
+    }
+}
+
+/// Which text is a heading, from the text used across a set of pages.
+pub(crate) struct Headings {
+    body: Body,
     /// The level of each look: from the section numbers of headings set like it, or in a document
     /// without any, its rank.
     levels: BTreeMap<Look, usize>,
@@ -159,13 +171,15 @@ impl Headings {
     pub(crate) fn new(drafts: &mut [Draft]) -> Self {
         let all: usize = drafts.iter().flat_map(|d| d.sizes.values()).sum();
         let mut new = Headings {
-            body: body(drafts),
-            bold: 2 * drafts.iter().map(|d| d.bold).sum::<usize>() <= all,
+            body: Body {
+                size: body(drafts),
+                bold: 2 * drafts.iter().map(|d| d.bold).sum::<usize>() <= all,
+            },
             levels: BTreeMap::new(),
         };
         for d in drafts.iter_mut().filter(|d| !d.tagged) {
             d.items = join_numbers(std::mem::take(&mut d.items), new.body);
-            clear_column_titles(&mut d.items);
+            clear_column_titles(&mut d.items, new.body);
         }
         let mut looks = BTreeSet::new();
         let mut depths: BTreeMap<Look, BTreeMap<usize, usize>> = BTreeMap::new();
@@ -192,7 +206,7 @@ impl Headings {
         let (text, look) = self.heading(kind)?;
         let level = section_depth(text).or_else(|| self.levels.get(&look).copied());
         let level = level.unwrap_or_else(|| {
-            let larger = self.levels.iter().filter(|((size, _), _)| *size >= look.0);
+            let larger = self.levels.iter().filter(|(l, _)| **l > look);
             larger.map(|(_, level)| *level).max().unwrap_or(0) + 1
         });
         Some(level.min(6) as u8)
@@ -209,8 +223,8 @@ impl Headings {
         else {
             return None;
         };
-        let stands_out = is_large(*size, self.body)
-            || self.bold && *bold && is_bold_size(*size, self.body) && is_bold_heading(text);
+        let stands_out = is_large(*size, self.body.size)
+            || self.body.is_bold_apart(*size, *bold) && is_bold_heading(text);
         let is_heading = *lines <= HEADING_LINES && stands_out && has_word(text);
         is_heading.then_some((text.as_str(), (*size, *bold)))
     }
@@ -319,7 +333,7 @@ fn number_depth(s: &str) -> Option<usize> {
 
 /// The depth of the section number that `text` starts with.
 fn section_depth(text: &str) -> Option<usize> {
-    let (number, title) = text.split_once(char::is_whitespace)?;
+    let (number, title) = text.trim_start().split_once(char::is_whitespace)?;
     number_depth(number).filter(|_| !title.trim().is_empty())
 }
 
@@ -333,7 +347,7 @@ struct Mark<'a> {
 }
 
 impl Mark<'_> {
-    fn new(item: &Item, body: u32) -> Option<Mark<'_>> {
+    fn new(item: &Item, body: Body) -> Option<Mark<'_>> {
         let Kind::Text {
             text,
             lines,
@@ -343,7 +357,7 @@ impl Mark<'_> {
         else {
             return None;
         };
-        let stands_out = is_large(*size, body) || *bold && is_bold_size(*size, body);
+        let stands_out = is_large(*size, body.size) || body.is_bold_apart(*size, *bold);
         Some(Mark {
             text,
             lines: *lines,
@@ -388,7 +402,7 @@ impl Mark<'_> {
 
 /// Joins a section number to its title, and the title to its next lines, where layout analysis
 /// took them apart.
-fn join_numbers(items: Vec<Item>, body: u32) -> Vec<Item> {
+fn join_numbers(items: Vec<Item>, body: Body) -> Vec<Item> {
     let mut items: Vec<Option<Item>> = items.into_iter().map(Some).collect();
     let marks = items.iter().enumerate().filter_map(|(i, item)| {
         let mark = Mark::new(item.as_ref()?, body).filter(|m| !m.is_numbered())?;
@@ -422,7 +436,7 @@ fn is_label(item: &Item) -> bool {
 }
 
 /// Where the lines of the body text start, sorted.
-fn left_edges(items: &[Option<Item>], body: u32) -> Vec<f64> {
+fn left_edges(items: &[Option<Item>], body: Body) -> Vec<f64> {
     let texts = items
         .iter()
         .flatten()
@@ -439,7 +453,7 @@ fn next_part(
     parts: &[(f64, usize)],
     edges: &[f64],
     at: usize,
-    body: u32,
+    body: Body,
 ) -> Option<usize> {
     let whole = Mark::new(items.get(at)?.as_ref()?, body).filter(Mark::is_numbered)?;
     let (top, reach) = match whole.is_label() {
@@ -486,14 +500,19 @@ fn append(whole: &mut Item, part: Item) {
 }
 
 /// Takes the titles of a table's columns for plain text.
-fn clear_column_titles(items: &mut [Item]) {
+fn clear_column_titles(items: &mut [Item], body: Body) {
     let row = |i: &Item| match (&i.kind, i.bbox) {
         (
             Kind::Text {
-                text, bold: true, ..
+                text,
+                lines,
+                size,
+                bold,
             },
             Some(b),
-        ) if has_letters(text) => Some(((b.y0 + b.y1) / 2., (b.y1 - b.y0) / 2.)),
+        ) if *lines <= HEADING_LINES && body.is_bold_apart(*size, *bold) && has_letters(text) => {
+            Some(((b.y0 + b.y1) / 2., (b.y1 - b.y0) / 2.))
+        }
         _ => None,
     };
     let mut middles: Vec<f64> = items.iter().filter_map(row).map(|(y, _)| y).collect();
@@ -531,7 +550,13 @@ mod tests {
             },
         };
         let items = vec![item(20., "2"), item(40., "Results"), item(0., "1")];
-        let joined = join_numbers(items, 20);
+        let joined = join_numbers(
+            items,
+            Body {
+                size: 20,
+                bold: true,
+            },
+        );
         let texts = joined.iter().map(|i| match &i.kind {
             Kind::Text { text, .. } => text.as_str(),
             Kind::Node(_) => "",
