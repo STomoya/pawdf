@@ -73,6 +73,7 @@ impl From<pawdf_layout::Error> for Error {
 /// page numbers go to [`PageExport::removed`], and headings are ranked by the sizes used across the
 /// document. Recoveries made reading the structure tree are reported on the first page.
 pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Error> {
+    options.params.validate()?;
     let tree = Tree::new(doc.structure_tree());
     let mut drafts = Vec::with_capacity(doc.page_count());
     for i in 0..doc.page_count() {
@@ -96,6 +97,7 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
 /// and footers stay in. The document's structure tree is read on every call, so use [`document`]
 /// for many pages.
 pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
+    options.params.validate()?;
     let tree = Tree::new(page.document().structure_tree());
     let mut draft = draft(page, &tree, options)?;
     draft.diagnostics.splice(0..0, tree.tree.diagnostics);

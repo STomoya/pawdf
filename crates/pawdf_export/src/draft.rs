@@ -433,7 +433,7 @@ pub(crate) fn body(drafts: &[Draft]) -> u32 {
 
 /// Whether text of this size can be a heading over `body` text.
 pub(crate) fn is_large(size: u32, body: u32) -> bool {
-    f64::from(size) >= HEADING_SCALE * f64::from(body)
+    size > 0 && f64::from(size) >= HEADING_SCALE * f64::from(body)
 }
 
 /// Which text is a heading, from the sizes used across a set of pages.

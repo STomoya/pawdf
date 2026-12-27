@@ -86,7 +86,8 @@ impl Default for Params {
 }
 
 impl Params {
-    pub(crate) fn validate(&self) -> Result<(), Error> {
+    /// Checks the settings, as every function that takes them does.
+    pub fn validate(&self) -> Result<(), Error> {
         let checks = [
             ("line_overlap", self.line_overlap.is_finite()),
             ("char_margin", self.char_margin.is_finite()),

@@ -138,3 +138,23 @@ fn large_title_is_not_a_page_number() {
         assert_eq!(out[0].removed, ["1"]);
     }
 }
+
+#[test]
+fn bad_params_are_an_error_without_pages() {
+    let mut options = Options::default();
+    options.params.boxes_flow = Some(2.);
+    let out = pawdf_export::document(&pages(&[]), &options);
+    assert!(
+        matches!(out, Err(pawdf_export::Error::Layout(_))),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn text_without_a_size_is_no_heading() {
+    let line = |y: u32, s: &str| format!("BT /F1 0.1 Tf 50 {y} Td ({s}) Tj ET ");
+    let c = [line(400, "tiny text"), line(20, "12")].concat();
+    let out = export(&pages(&[c]));
+    assert_eq!(out[0].nodes, [p("tiny text")]);
+    assert_eq!(out[0].removed, ["12"]);
+}

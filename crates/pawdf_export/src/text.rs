@@ -87,8 +87,12 @@ pub(crate) fn repeated_bullet(labels: &[Option<&str>]) -> bool {
 /// before.
 pub(crate) fn first_number(labels: &[Option<&str>]) -> Option<usize> {
     const AROUND: &[char] = &[
-        '(', ')', '[', ']', '.', ':', ',', ' ', '（', '）', '．', '、', '。',
+        '(', ')', '[', ']', '.', ':', ',', '（', '）', '．', '、', '。',
     ];
+    let core = |l: &str| {
+        l.trim_matches(|c: char| c.is_whitespace() || AROUND.contains(&c))
+            .to_owned()
+    };
     let given = || {
         labels
             .iter()
@@ -96,11 +100,11 @@ pub(crate) fn first_number(labels: &[Option<&str>]) -> Option<usize> {
             .filter_map(|(i, l)| Some((i, (*l)?)))
     };
     let count = given().count();
-    let bare = given().any(|(_, l)| l.trim().trim_matches(AROUND) == l.trim());
+    let bare = given().any(|(_, l)| core(l) == l.trim());
     let start = |value: fn(&str) -> Option<usize>| {
         let mut start = None;
         for (i, label) in given() {
-            let first = value(label.trim_matches(AROUND))?.checked_sub(i)?;
+            let first = value(&core(label))?.checked_sub(i)?;
             if first == 0 || start.is_some_and(|s| s != first) {
                 return None;
             }
@@ -112,9 +116,8 @@ pub(crate) fn first_number(labels: &[Option<&str>]) -> Option<usize> {
         return Some(n);
     }
     // A lone `i)` is more likely to be the roman one.
-    let roman_only = count == 1
-        && given()
-            .all(|(_, l)| is_roman(l.trim_matches(AROUND)) && !l.contains(['c', 'C', 'l', 'L']));
+    let roman_only =
+        count == 1 && given().all(|(_, l)| is_roman(&core(l)) && !l.contains(['c', 'C', 'l', 'L']));
     let n = start(letter)
         .filter(|_| !roman_only)
         .or_else(|| start(roman))?;
@@ -232,6 +235,9 @@ mod tests {
         for (labels, want) in [
             (&["1.", "2."][..], Some(1)),
             (&["(12)"], Some(12)),
+            (&["1.\u{a0}", "\t2.\u{3000}"], Some(1)),
+            (&["a)\u{a0}", "b)\u{a0}"], Some(1)),
+            (&["i)\u{a0}"], Some(1)),
             (&["", "3.", "4."], Some(2)),
             (&["a)", "b)"], Some(1)),
             (&["c)"], Some(3)),

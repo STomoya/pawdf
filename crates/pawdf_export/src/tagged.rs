@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pawdf_layout::Layout;
 use pawdf_layout::pdfminer::Params;
-use pawdf_layout::table;
+use pawdf_layout::table::{self, Slot};
 use pawdf_reader::{
     Diagnostic, MarkedContentRef, Page, PageContent, Path, Point, Rect, Segment, StructElement,
     StructKid, StructTree,
@@ -24,14 +24,7 @@ pub(crate) struct Tree {
     /// address.
     kids: HashMap<(*const StructElement, usize), Vec<usize>>,
     /// Each table row's index, and the places of its cells.
-    rows: HashMap<*const StructElement, (usize, Vec<Place>)>,
-}
-
-#[derive(Clone, Copy)]
-struct Place {
-    col: usize,
-    row_span: usize,
-    col_span: usize,
+    rows: HashMap<*const StructElement, (usize, Vec<Slot>)>,
 }
 
 impl Tree {
@@ -91,16 +84,11 @@ fn add_kids(
     pages
 }
 
-fn add_rows(e: &StructElement, out: &mut HashMap<*const StructElement, (usize, Vec<Place>)>) {
+fn add_rows(e: &StructElement, out: &mut HashMap<*const StructElement, (usize, Vec<Slot>)>) {
     if e.standard == "Table" {
         let mut row = 0;
         table::tagged_grid(e, |tr, slots| {
-            let places = slots.iter().map(|s| Place {
-                col: s.col,
-                row_span: s.row_span,
-                col_span: s.col_span,
-            });
-            out.insert(tr, (row, places.collect()));
+            out.insert(tr, (row, slots.to_vec()));
             row += 1;
         });
     }
@@ -297,7 +285,7 @@ enum Block {
 struct TableCell {
     /// Within the whole table.
     row: usize,
-    place: Place,
+    place: Slot,
     header: bool,
     blocks: Vec<Block>,
 }

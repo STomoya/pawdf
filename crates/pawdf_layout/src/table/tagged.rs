@@ -198,10 +198,8 @@ struct RawCell {
 type Sequences = HashMap<(Option<u32>, u32), Vec<Range<usize>>>;
 
 /// A cell's place on its table's grid.
-#[derive(Debug, Clone)]
-pub struct Slot<'a> {
-    /// The `TH` or `TD` element.
-    pub cell: &'a StructElement,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
     /// 0-based column.
     pub col: usize,
     /// Rows it spans, within the table.
@@ -210,11 +208,12 @@ pub struct Slot<'a> {
     pub col_span: usize,
 }
 
-/// Calls `f` with each `TR` of a `Table` element, on any page, and the places of its cells.
+/// Calls `f` with each `TR` of a `Table` element, on any page, and the places of its `TH` and `TD`
+/// children in order.
 /// Returns the number of rows and columns. Rows and columns are counted as for [`tagged`].
 pub fn tagged_grid<'a>(
     table: &'a StructElement,
-    mut f: impl FnMut(&'a StructElement, &[Slot<'a>]),
+    mut f: impl FnMut(&'a StructElement, &[Slot]),
 ) -> (usize, usize) {
     let rows: Vec<&StructElement> = rows(table).collect();
     // Cells spanning down from rows above: the row they end before, and their columns, sorted
@@ -240,7 +239,6 @@ pub fn tagged_grid<'a>(
                 opened.push((r + row_span, col..end));
             }
             slots.push(Slot {
-                cell,
                 col,
                 row_span,
                 col_span,
@@ -263,11 +261,11 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
     let mut cells = Vec::new();
     let mut ranges = Vec::new();
     let mut r = 0;
-    let (rows, cols) = tagged_grid(table, |_, slots| {
+    let (rows, cols) = tagged_grid(table, |row, slots| {
         let first = cells.len();
         let mut here = false;
-        for s in slots {
-            any_sequence(s.cell, page, sequences, &mut |s| {
+        for (cell, s) in row_cells(row).zip(slots) {
+            any_sequence(cell, page, sequences, &mut |s| {
                 ranges.extend_from_slice(s);
                 false
             });
@@ -277,7 +275,7 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
                 col: s.col,
                 row_span: s.row_span,
                 col_span: s.col_span,
-                header: s.cell.standard == "TH",
+                header: cell.standard == "TH",
                 glyphs: merge(&mut ranges),
             });
         }
