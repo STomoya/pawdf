@@ -257,5 +257,120 @@ fn numbered_list_stays_numbered_on_its_next_page() {
     };
     let doc = common::tagged(&[&first, &second], vec![el("L", vec![li(0), li(1)])]);
     let second = html(&common::export(&doc, 1).nodes);
-    assert_eq!(second, "<ol><li>two</li></ol>");
+    assert_eq!(second, "<ol start=\"2\"><li>two</li></ol>");
+}
+
+/// A list with these labels, whose items read `x`.
+fn labelled(labels: &[&str]) -> String {
+    let mut content = Vec::new();
+    let mut items = Vec::new();
+    for (i, label) in (0..).zip(labels) {
+        content.push(m(2 * i, &t(10, 50, 700 - 20 * i, label)));
+        content.push(m(2 * i + 1, &t(10, 120, 700 - 20 * i, "x")));
+        let kids = [("Lbl", 2 * i), ("LBody", 2 * i + 1)];
+        items.push(el(
+            "LI",
+            kids.map(|(role, mcid)| el(role, vec![Mc(0, mcid)])).into(),
+        ));
+    }
+    page(&content, vec![el("L", items)])
+}
+
+#[test]
+fn label_is_dropped_only_when_the_list_shows_it() {
+    for (labels, want) in [
+        (vec!["1.", "2."], "<ol><li>x</li><li>x</li></ol>"),
+        (
+            vec!["5.", "6."],
+            "<ol start=\"5\"><li>x</li><li>x</li></ol>",
+        ),
+        (vec!["\\225", "\\225"], "<ul><li>x</li><li>x</li></ul>"),
+        (
+            vec!["CLI", "CV", "CI"],
+            "<ul><li>CLI x</li><li>CV x</li><li>CI x</li></ul>",
+        ),
+        (vec!["V", "m"], "<ul><li>V x</li><li>m x</li></ul>"),
+        (vec!["200", "404"], "<ul><li>200 x</li><li>404 x</li></ul>"),
+        (vec!["2.1", "2.2"], "<ul><li>2.1 x</li><li>2.2 x</li></ul>"),
+    ] {
+        assert_eq!(labelled(&labels), want, "{labels:?}");
+    }
+}
+
+#[test]
+fn item_actual_text_is_not_taken_for_a_label() {
+    let item = El("LI", "/ActualText (CV)", vec![el("Lbl", vec![Mc(0, 0)])]);
+    let out = page(&[line(0, "x")], vec![el("L", vec![item])]);
+    assert_eq!(out, "<ul><li>CV</li></ul>");
+}
+
+#[test]
+fn cell_text_appears_once() {
+    let row = |cells: Vec<K>| el("Table", vec![el("TR", cells)]);
+    let td = |kids| el("TD", kids);
+    let shared = row(vec![
+        td(vec![Mc(0, 0)]),
+        td(vec![Mc(0, 0)]),
+        td(vec![Mc(0, 0)]),
+    ]);
+    assert_eq!(
+        page(&[line(0, "one")], vec![shared]),
+        "<table><tr><td>one</td><td></td><td></td></tr></table>"
+    );
+
+    let c = [line(0, "cap"), line(1, "cell")];
+    let captioned = row(vec![td(vec![el("Caption", vec![Mc(0, 0)]), Mc(0, 1)])]);
+    let want = "<table><tr><td>cap cell</td></tr></table>";
+    assert_eq!(page(&c, vec![captioned]), want);
+
+    let inner = row(vec![td(vec![Mc(0, 1)])]);
+    assert_eq!(page(&c, vec![row(vec![td(vec![Mc(0, 0), inner])])]), want);
+}
+
+#[test]
+fn figure_appears_once() {
+    let c = [
+        m(0, "q 200 0 0 100 50 500 cm /Im1 Do Q "),
+        line(1, "cap"),
+        line(2, "cell"),
+    ];
+    let figure = || el("Figure", vec![Mc(0, 0)]);
+    let caption = el("Caption", vec![figure(), Mc(0, 1)]);
+    let row = el("TR", vec![el("TD", vec![Mc(0, 2)])]);
+    let out = page(&c, vec![el("Table", vec![caption, row])]);
+    assert_eq!(out.matches("<img").count(), 1, "{out}");
+    let out = page(&c, vec![figure(), figure(), figure()]);
+    assert_eq!(out.matches("<img").count(), 1, "{out}");
+}
+
+#[test]
+fn actual_text_of_shared_content_appears_once() {
+    let whole = || El("P", "/ActualText (whole)", vec![Mc(0, 0)]);
+    assert_eq!(
+        page(&[line(0, "one")], vec![whole(), whole()]),
+        "<p>whole</p>"
+    );
+}
+
+#[test]
+fn drawn_cell_keeps_its_actual_text_and_a_list_its_labels() {
+    let c = [
+        m(0, "100 100 5 5 re f "),
+        line(1, "1."),
+        line(2, "step"),
+        line(3, "3 kg"),
+    ];
+    let item = el(
+        "LI",
+        vec![el("Lbl", vec![Mc(0, 1)]), el("LBody", vec![Mc(0, 2)])],
+    );
+    let cells = vec![
+        El("TD", "/ActualText (Yes)", vec![Mc(0, 0)]),
+        el("TD", vec![el("L", vec![item])]),
+        el("TD", vec![el("P", vec![Mc(0, 3)])]),
+    ];
+    assert_eq!(
+        page(&c, vec![el("Table", vec![el("TR", cells)])]),
+        "<table><tr><td>Yes</td><td>1. step</td><td>3 kg</td></tr></table>"
+    );
 }

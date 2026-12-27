@@ -123,3 +123,18 @@ fn tree_diagnostics_are_reported_once() {
     assert_eq!(counts[1], 0);
     assert_eq!(bad(&common::export(&doc, 1)), counts[0]);
 }
+
+#[test]
+fn large_title_is_not_a_page_number() {
+    for title in ["2024", "xi", "7"] {
+        let c = [
+            t(24, 50, 750, title),
+            t(10, 50, 400, "some body text"),
+            t(10, 50, 20, "1"),
+        ];
+        let out = export(&pages(&[c.concat()]));
+        let title = format!("{title}\"");
+        assert!(format!("{:?}", out[0].nodes[0]).contains(&title), "{out:?}");
+        assert_eq!(out[0].removed, ["1"]);
+    }
+}

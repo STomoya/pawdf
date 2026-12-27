@@ -25,14 +25,14 @@ fn node(n: &Node) -> String {
                 None => text,
             }
         }
-        Node::List { ordered, items } => {
+        Node::List { start, items } => {
             let items: Vec<String> = items
                 .iter()
                 .enumerate()
                 .map(|(i, nodes)| {
-                    let marker = match ordered {
-                        true => format!("{}. ", i + 1),
-                        false => "- ".to_owned(),
+                    let marker = match start {
+                        Some(n) => format!("{}. ", n.saturating_add(i)),
+                        None => "- ".to_owned(),
                     };
                     item(&marker, nodes)
                 })

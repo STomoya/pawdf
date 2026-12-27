@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pawdf_layout::pdfminer::{self, Params};
-use pawdf_layout::{Layout, Line};
+use pawdf_layout::{Block, Layout, Line, Orientation};
 use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
 
 use crate::Error;
@@ -84,27 +84,25 @@ fn main_size(sizes: &Sizes) -> u32 {
     most.map_or(0, |(s, _)| *s)
 }
 
-/// The page rotation under which the glyph would be upright. Text at any other angle counts as
-/// upright on the page as it is.
-fn upright(g: &Glyph, page: &Page) -> Rotation {
+/// The page rotation under which the glyph would be upright; `None` when it is slanted. A few
+/// degrees, as on a scanned page, do not count.
+fn upright(g: &Glyph) -> Option<Rotation> {
     let (a, b) = (g.matrix.a, g.matrix.b);
     if a.abs() > 10. * b.abs() {
-        match a > 0. {
-            true => Rotation::R0,
-            false => Rotation::R180,
-        }
+        Some(if a > 0. { Rotation::R0 } else { Rotation::R180 })
     } else if b.abs() > 10. * a.abs() {
-        match b > 0. {
-            true => Rotation::R90,
-            false => Rotation::R270,
-        }
+        Some(if b > 0. {
+            Rotation::R90
+        } else {
+            Rotation::R270
+        })
     } else {
-        page.rotate()
+        None
     }
 }
 
 pub(crate) fn is_turned(g: &Glyph, page: &Page) -> bool {
-    upright(g, page) != page.rotate()
+    upright(g) != Some(page.rotate())
 }
 
 /// Groups each set of glyphs, those of each direction on their own: layout analysis reads turned
@@ -117,24 +115,26 @@ pub(crate) fn group(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Vec<Layout>>, Error> {
     let mut out: Vec<Vec<Layout>> = sets.iter().map(|_| Vec::new()).collect();
-    let mut directions = vec![page.rotate()];
+    let mut directions = vec![Some(page.rotate())];
     for g in content.glyphs.iter().filter(|g| !g.hidden) {
-        let d = upright(g, page);
+        let d = upright(g);
         if !directions.contains(&d) {
             directions.push(d);
         }
     }
     for d in directions {
         let facing = |g: &usize| {
-            content
-                .glyphs
-                .get(*g)
-                .is_some_and(|g| upright(g, page) == d)
+            let glyph = content.glyphs.get(*g);
+            glyph.is_some_and(|g| !g.hidden && upright(g) == d)
         };
-        let sets: Vec<Vec<usize>> = sets
-            .iter()
-            .map(|s| s.iter().copied().filter(facing).collect())
-            .collect();
+        let sets = sets.iter().map(|s| s.iter().copied().filter(facing));
+        let Some(d) = d else {
+            for (out, set) in out.iter_mut().zip(sets) {
+                out.push(slanted(content, set));
+            }
+            continue;
+        };
+        let sets: Vec<Vec<usize>> = sets.map(Iterator::collect).collect();
         let (layouts, found) = pdfminer::analyze_sets(content, page.media_box(), d, &sets, params)?;
         add_diagnostics(diagnostics, found);
         for (out, mut layout) in out.iter_mut().zip(layouts) {
@@ -143,6 +143,50 @@ pub(crate) fn group(
         }
     }
     Ok(out)
+}
+
+/// Slanted text, a block for each run of glyphs drawn one after the other along its slant.
+fn slanted(content: &PageContent, glyphs: impl Iterator<Item = usize>) -> Layout {
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut last: Option<&Glyph> = None;
+    for i in glyphs {
+        let Some(g) = content.glyphs.get(i) else {
+            continue;
+        };
+        let follows = last.replace(g).is_some_and(|l| follows(l, g));
+        match blocks.last_mut().and_then(|b| b.lines.last_mut()) {
+            Some(line) if follows => {
+                line.text.push_str(&g.text);
+                line.glyphs.push(i);
+            }
+            _ => blocks.push(Block {
+                bbox: g.bbox,
+                orientation: Orientation::Horizontal,
+                text: String::new(),
+                lines: vec![Line {
+                    bbox: g.bbox,
+                    orientation: Orientation::Horizontal,
+                    text: g.text.clone(),
+                    words: Vec::new(),
+                    glyphs: vec![i],
+                }],
+            }),
+        }
+    }
+    Layout {
+        blocks,
+        diagnostics: Vec::new(),
+    }
+}
+
+/// Whether `b` starts at most a wide character after the start of `a`, on the same baseline.
+fn follows(a: &Glyph, b: &Glyph) -> bool {
+    let m = &a.matrix;
+    let em = m.a.hypot(m.b);
+    let (dx, dy) = (b.origin.x - a.origin.x, b.origin.y - a.origin.y);
+    let along = (dx * m.a + dy * m.b) / em;
+    let across = (dy * m.a - dx * m.b) / em;
+    along > 0. && along < 1.5 * em && across.abs() < 0.5 * em
 }
 
 /// Gives each span with `/ActualText` that text (§14.9.4). Its first visible glyph takes all of
@@ -228,9 +272,9 @@ pub(crate) fn text_items(
 /// The size of a line that could be a heading over `body` text, else 0.
 fn large(line: &Line, content: &PageContent, body: u32) -> f64 {
     let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
-    let size = f64::from(main_size(&count_sizes(glyphs)));
-    match size >= HEADING_SCALE * f64::from(body) && has_word(&line.text) {
-        true => size,
+    let size = main_size(&count_sizes(glyphs));
+    match is_large(size, body) && has_word(&line.text) {
+        true => f64::from(size),
         false => 0.,
     }
 }
@@ -378,6 +422,20 @@ fn position(boxes: &[Option<Rect>], item: &Rect) -> usize {
     }
 }
 
+/// The size of most characters on a set of untagged pages.
+pub(crate) fn body(drafts: &[Draft]) -> u32 {
+    let mut sizes = Sizes::new();
+    for (s, n) in drafts.iter().flat_map(|d| &d.sizes) {
+        *sizes.entry(*s).or_default() += n;
+    }
+    main_size(&sizes)
+}
+
+/// Whether text of this size can be a heading over `body` text.
+pub(crate) fn is_large(size: u32, body: u32) -> bool {
+    f64::from(size) >= HEADING_SCALE * f64::from(body)
+}
+
 /// Which text is a heading, from the sizes used across a set of pages.
 pub(crate) struct Headings {
     /// The size of most characters.
@@ -388,11 +446,7 @@ pub(crate) struct Headings {
 
 impl Headings {
     pub(crate) fn new(drafts: &[Draft]) -> Self {
-        let mut sizes = Sizes::new();
-        for (s, n) in drafts.iter().flat_map(|d| &d.sizes) {
-            *sizes.entry(*s).or_default() += n;
-        }
-        let body = main_size(&sizes);
+        let body = body(drafts);
         let items = drafts.iter().flat_map(|d| &d.items);
         let found: BTreeSet<u32> = items.filter_map(|i| heading(&i.kind, body)).collect();
         Headings {
@@ -413,10 +467,7 @@ fn heading(kind: &Kind, body: u32) -> Option<u32> {
     let Kind::Text { text, lines, size } = kind else {
         return None;
     };
-    (*lines <= HEADING_LINES
-        && f64::from(*size) >= HEADING_SCALE * f64::from(body)
-        && has_word(text))
-    .then_some(*size)
+    (*lines <= HEADING_LINES && is_large(*size, body) && has_word(text)).then_some(*size)
 }
 
 impl Draft {

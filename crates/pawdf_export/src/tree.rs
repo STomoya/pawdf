@@ -30,8 +30,8 @@ pub enum Node {
     },
     /// A list.
     List {
-        /// Whether its items are numbered.
-        ordered: bool,
+        /// The first item's number; `None` for a bulleted list.
+        start: Option<usize>,
         /// Each item's content, which may hold further lists.
         items: Vec<Vec<Node>>,
     },

@@ -273,3 +273,25 @@ fn turned_table_header_is_read_upright() {
     };
     assert_eq!(t.cells[0].text, "turned");
 }
+
+#[test]
+fn slanted_text_is_whole_and_is_no_heading() {
+    let slanted = |size: f64, angle: f64, x: u32, y: u32, s: &str| {
+        let (b, a) = angle.to_radians().sin_cos();
+        let (a, b) = (size * a, size * b);
+        format!(
+            "BT /F1 1 Tf {a:.4} {b:.4} {:.4} {a:.4} {x} {y} Tm ({s}) Tj ET ",
+            -b
+        )
+    };
+    for angle in [30., 45., 60., -45.] {
+        let out = export(&[slanted(60., angle, 100, 400, "DRAFT"), body(50, 700, 3)].concat());
+        assert_eq!(out.nodes.len(), 2, "{angle}: {out:?}");
+        assert!(out.nodes.contains(&p("DRAFT")), "{angle}: {out:?}");
+    }
+    let ticks = [
+        slanted(8., 45., 100, 100, "Jan"),
+        slanted(8., 45., 130, 100, "Feb"),
+    ];
+    assert_eq!(export(&ticks.concat()).nodes, [p("Jan"), p("Feb")]);
+}

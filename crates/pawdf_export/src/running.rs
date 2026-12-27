@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::draft::{Draft, Item, Kind};
+use crate::draft::{Draft, Item, Kind, body, is_large};
 use crate::text::is_page_number;
 
 /// How much of the page height, at the top and at the bottom, can hold them.
@@ -17,6 +17,7 @@ type Key = (bool, String);
 
 /// Takes them out of the drafts, returning the text taken from each page.
 pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
+    let body = body(drafts);
     let untagged = drafts.iter().filter(|d| !d.tagged);
     let mut pages: HashMap<Key, usize> = HashMap::new();
     for d in untagged.clone() {
@@ -38,11 +39,12 @@ pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
             let height = d.height;
             d.items.retain_mut(|i| {
                 let key = candidate(i, height);
-                let Kind::Text { text, .. } = &mut i.kind else {
+                let Kind::Text { text, size, .. } = &mut i.kind else {
                     return true;
                 };
                 let keep = key.is_none_or(|k| {
-                    pages.get(&k).is_none_or(|n| *n < least) && !is_page_number(text)
+                    pages.get(&k).is_none_or(|n| *n < least)
+                        && (is_large(*size, body) || !is_page_number(text))
                 });
                 if !keep {
                     taken.push(std::mem::take(text));

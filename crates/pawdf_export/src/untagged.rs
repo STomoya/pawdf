@@ -47,13 +47,14 @@ fn ruled_tables(
         params,
     )?;
     draft::add_diagnostics(diagnostics, found.diagnostics);
+    let all = found.tables.iter().flat_map(|t| &t.cells);
+    let all: Vec<_> = all.map(|c| &c.layout).collect();
+    let mut texts = draft::cell_texts(&all, content, page, params, diagnostics)?.into_iter();
     let mut items = Vec::new();
     for t in found.tables {
-        let layouts: Vec<_> = t.cells.iter().map(|c| &c.layout).collect();
-        let glyphs: Vec<usize> = layouts
-            .iter()
-            .flat_map(|l| draft::layout_glyphs(l))
-            .collect();
+        let texts: Vec<String> = texts.by_ref().take(t.cells.len()).collect();
+        let glyphs = t.cells.iter().flat_map(|c| draft::layout_glyphs(&c.layout));
+        let glyphs: Vec<usize> = glyphs.collect();
         let taken = |g: &usize| content.glyphs.get(*g).is_none_or(|g| g.hidden);
         // A frame or a chart's axes also cross; plain paragraphs lose less than a false table.
         if t.rows < 2
@@ -63,7 +64,6 @@ fn ruled_tables(
         {
             continue;
         }
-        let texts = draft::cell_texts(&layouts, content, page, params, diagnostics)?;
         if texts.iter().all(String::is_empty) {
             continue;
         }

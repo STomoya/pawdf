@@ -1,6 +1,6 @@
 //! A page of a tagged PDF: blocks from the structure tree (§14.7, §14.8).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use pawdf_layout::Layout;
@@ -13,65 +13,102 @@ use pawdf_reader::{
 
 use crate::Error;
 use crate::draft::{self, Draft, Item, Kind};
-use crate::text::{clean, join_lines, marker, without_bullet};
+use crate::text::{clean, first_number, is_bullet, join_lines, repeated_bullet, without_bullet};
 use crate::tree::{Cell, Node, Table};
 
-/// The structure tree, and which pages each element's content is on, so that reading a page does
-/// not visit the whole tree.
+/// The structure tree, with what is needed to read a page without visiting all of it. Elements are
+/// known by their address.
 pub(crate) struct Tree {
     pub tree: StructTree,
-    /// The first and last page under each element, by its address. Elements without any are left
-    /// out.
-    pages: HashMap<*const StructElement, (usize, usize)>,
+    /// The children of an element with content on a page, by index; of the root under a null
+    /// address.
+    kids: HashMap<(*const StructElement, usize), Vec<usize>>,
+    /// Each table row's index, and the places of its cells.
+    rows: HashMap<*const StructElement, (usize, Vec<Place>)>,
+}
+
+#[derive(Clone, Copy)]
+struct Place {
+    col: usize,
+    row_span: usize,
+    col_span: usize,
 }
 
 impl Tree {
     pub(crate) fn new(tree: StructTree) -> Self {
-        let mut pages = HashMap::new();
-        for e in &tree.roots {
-            add_pages(e, &mut pages);
+        let (mut kids, mut rows) = (HashMap::new(), HashMap::new());
+        for (i, e) in tree.roots.iter().enumerate() {
+            for page in add_kids(e, &mut kids) {
+                let on_page = kids.entry((std::ptr::null(), page)).or_default();
+                on_page.push(i);
+            }
+            add_rows(e, &mut rows);
         }
-        Tree { tree, pages }
+        Tree { tree, kids, rows }
     }
 
-    fn is_on(&self, e: &Arc<StructElement>, page: usize) -> bool {
-        let pages = self.pages.get(&Arc::as_ptr(e));
-        pages.is_some_and(|(first, last)| (*first..=*last).contains(&page))
+    fn roots(&self, page: usize) -> impl Iterator<Item = &StructElement> {
+        let on_page = self.kids.get(&(std::ptr::null(), page));
+        let roots = on_page.into_iter().flatten();
+        roots.filter_map(|i| Some(self.tree.roots.get(*i)?.as_ref()))
     }
 
-    /// The children of `e`, without elements that have nothing on `page`.
+    /// The children of `e` with content on `page`.
     fn kids<'a>(
         &'a self,
         e: &'a StructElement,
         page: usize,
     ) -> impl Iterator<Item = &'a StructKid> {
-        e.children.iter().filter(move |k| match k {
-            StructKid::Element(e) => self.is_on(e, page),
-            _ => true,
-        })
+        let on_page = self.kids.get(&(std::ptr::from_ref(e), page));
+        on_page
+            .into_iter()
+            .flatten()
+            .filter_map(|i| e.children.get(*i))
     }
 }
 
-fn add_pages(
-    e: &Arc<StructElement>,
-    out: &mut HashMap<*const StructElement, (usize, usize)>,
-) -> Option<(usize, usize)> {
-    let mut pages: Option<(usize, usize)> = None;
-    for k in &e.children {
-        let of = match k {
-            StructKid::Element(e) => add_pages(e, out),
-            StructKid::MarkedContent(m) => m.page.map(|p| (p, p)),
-            StructKid::Object(_) => None,
+/// Records the children of `e` and of the elements under it by page. Returns the pages it has
+/// content on. Recursion is bounded by the reader's depth limit, as for every walk here.
+fn add_kids(
+    e: &StructElement,
+    out: &mut HashMap<(*const StructElement, usize), Vec<usize>>,
+) -> BTreeSet<usize> {
+    let mut pages = BTreeSet::new();
+    for (i, k) in e.children.iter().enumerate() {
+        let on = match k {
+            StructKid::Element(e) => add_kids(e, out),
+            StructKid::MarkedContent(m) => m.page.into_iter().collect(),
+            StructKid::Object(_) => BTreeSet::new(),
         };
-        pages = match (pages, of) {
-            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
-            (a, b) => a.or(b),
-        };
+        for page in on {
+            out.entry((e, page)).or_default().push(i);
+            pages.insert(page);
+        }
     }
-    // An element without content can still have a page, for its `/ActualText`.
-    let pages = pages.or(e.page.map(|p| (p, p)))?;
-    out.insert(Arc::as_ptr(e), pages);
-    Some(pages)
+    if pages.is_empty() && e.actual_text.is_some() {
+        pages.extend(e.page);
+    }
+    pages
+}
+
+fn add_rows(e: &StructElement, out: &mut HashMap<*const StructElement, (usize, Vec<Place>)>) {
+    if e.standard == "Table" {
+        let mut row = 0;
+        table::tagged_grid(e, |tr, slots| {
+            let places = slots.iter().map(|s| Place {
+                col: s.col,
+                row_span: s.row_span,
+                col_span: s.col_span,
+            });
+            out.insert(tr, (row, places.collect()));
+            row += 1;
+        });
+    }
+    for k in &e.children {
+        if let StructKid::Element(e) = k {
+            add_rows(e, out);
+        }
+    }
 }
 
 /// `None`, with `content` untouched, when no element points at content on this page.
@@ -82,11 +119,7 @@ pub(crate) fn draft(
     params: &Params,
 ) -> Result<Option<Draft>, Error> {
     let mut keys = HashSet::new();
-    let roots = || {
-        let roots = tree.tree.roots.iter();
-        roots.filter(|e| tree.is_on(e, page.index()))
-    };
-    for e in roots() {
+    for e in tree.roots(page.index()) {
         references(tree, e, page.index(), &mut keys);
     }
     let mut sequences: HashMap<Key, Vec<usize>> = HashMap::new();
@@ -124,13 +157,14 @@ pub(crate) fn draft(
         consumed: vec![false; content.glyphs.len()],
         pictured: vec![false; content.images.len()],
         content,
+        in_cell: false,
         replaced: false,
         sets: Vec::new(),
         diagnostics,
     };
     let mut flow = Flow::default();
-    for e in roots() {
-        walk.element(e, &mut flow, 0)?;
+    for e in tree.roots(page.index()) {
+        walk.element(e, &mut flow, 0);
     }
     walk.close(&mut flow);
     walk.finish(flow.blocks).map(Some)
@@ -144,8 +178,7 @@ fn key(m: &MarkedContentRef) -> Key {
     (m.stream.map(|r| r.num), m.mcid)
 }
 
-/// The marked content of `page` under `e`. Recursion is bounded by the reader's depth limit, as
-/// for every walk here.
+/// The marked content of `page` under `e`.
 fn references(tree: &Tree, e: &StructElement, page: usize, out: &mut HashSet<Key>) {
     for k in tree.kids(e, page) {
         match k {
@@ -187,27 +220,6 @@ fn hide(content: &mut PageContent, i: usize) {
         .flatten()
     {
         m.hidden = true;
-    }
-}
-
-fn elements(e: &StructElement) -> impl Iterator<Item = &Arc<StructElement>> {
-    e.children.iter().filter_map(|k| match k {
-        StructKid::Element(e) => Some(e),
-        _ => None,
-    })
-}
-
-/// The outermost elements under `e` for which `f` holds, in tree order.
-fn find<'a>(
-    e: &'a StructElement,
-    f: &impl Fn(&str) -> bool,
-    out: &mut Vec<&'a Arc<StructElement>>,
-) {
-    for k in elements(e) {
-        match f(&k.standard) {
-            true => out.push(k),
-            false => find(k, f, out),
-        }
     }
 }
 
@@ -272,13 +284,29 @@ enum Block {
         parts: Vec<Part>,
     },
     List {
-        ordered: bool,
+        start: Option<usize>,
         items: Vec<Vec<Block>>,
     },
-    Node {
+    Table(Vec<TableCell>),
+    Image {
         node: Node,
         bbox: Rect,
     },
+}
+
+struct TableCell {
+    /// Within the whole table.
+    row: usize,
+    place: Place,
+    header: bool,
+    blocks: Vec<Block>,
+}
+
+struct ListItem {
+    label: Vec<Part>,
+    /// The label's text, if it has one.
+    text: Option<String>,
+    blocks: Vec<Block>,
 }
 
 /// The blocks made so far, and the one still open.
@@ -307,6 +335,8 @@ struct Walk<'a> {
     consumed: Vec<bool>,
     /// Images already shown by a figure.
     pictured: Vec<bool>,
+    /// Inside a table cell, whose text is on one line.
+    in_cell: bool,
     /// Inside an element whose `/ActualText` replaced its content.
     replaced: bool,
     sets: Vec<Vec<usize>>,
@@ -314,19 +344,14 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn element(
-        &mut self,
-        e: &Arc<StructElement>,
-        flow: &mut Flow,
-        sects: usize,
-    ) -> Result<(), Error> {
+    fn element(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) {
         let role = e.standard.as_str();
         match role {
             "Artifact" => {
                 for i in self.under(e, &|_| false) {
                     hide(self.content, i);
                 }
-                return Ok(());
+                return;
             }
             "Figure" => return self.figure(e, flow, sects),
             _ => {}
@@ -341,27 +366,29 @@ impl Walk<'_> {
         let replaced = self.replaced;
         self.replace(e, flow);
         match role {
-            "Table" => self.table(e, flow, sects)?,
-            "L" => self.list(e, flow, sects)?,
-            _ => self.kids(e, flow, sects + usize::from(role == "Sect"))?,
+            "Table" => self.table(e, flow, sects),
+            "L" => self.list(e, flow, sects),
+            _ => self.kids(e, flow, sects + usize::from(role == "Sect")),
         }
         self.replaced = replaced;
         if !inline {
             self.close(flow);
             flow.level = outer;
         }
-        Ok(())
     }
 
-    fn kids(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) -> Result<(), Error> {
+    fn kids(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) {
         for k in self.tree.kids(e, self.page.index()) {
-            match k {
-                StructKid::Element(e) => self.element(e, flow, sects)?,
-                StructKid::MarkedContent(m) => self.read(m, flow),
-                StructKid::Object(_) => {}
-            }
+            self.kid(k, flow, sects);
         }
-        Ok(())
+    }
+
+    fn kid(&mut self, k: &StructKid, flow: &mut Flow, sects: usize) {
+        match k {
+            StructKid::Element(e) => self.element(e, flow, sects),
+            StructKid::MarkedContent(m) => self.read(m, flow),
+            StructKid::Object(_) => {}
+        }
     }
 
     /// Adds the sequence's glyphs to the open block.
@@ -400,7 +427,7 @@ impl Walk<'_> {
     }
 
     fn collect(&self, e: &StructElement, skip: &impl Fn(&str) -> bool, out: &mut Vec<usize>) {
-        for k in &e.children {
+        for k in self.tree.kids(e, self.page.index()) {
             match k {
                 StructKid::Element(e) if !skip(&e.standard) => self.collect(e, skip, out),
                 StructKid::MarkedContent(m) => out.extend_from_slice(self.at(m)),
@@ -418,32 +445,35 @@ impl Walk<'_> {
         self.replaced = true;
         let first = first_page(e).or(e.page) == Some(self.page.index());
         let text = if first { text.as_str() } else { "" };
-        let mut glyphs: Vec<usize> = self
-            .under(e, &|_| false)
+        let under = self.under(e, &|_| false);
+        let unread = under.iter().all(|i| !self.used[*i]);
+        let mut glyphs: Vec<usize> = under
             .into_iter()
             .flat_map(|i| self.owned(i))
             .filter(|g| !self.consumed[*g])
             .collect();
         glyphs.sort_unstable();
         glyphs.dedup();
-        if glyphs.is_empty() {
+        if glyphs.is_empty() && unread {
             flow.run.push(Piece::Text(text.to_owned()));
         }
         draft::replace_text(&mut self.content.glyphs, glyphs, text);
     }
 
+    fn parts(&mut self, run: Vec<Piece>) -> Vec<Part> {
+        let part = |piece| match piece {
+            Piece::Glyphs(glyphs) => {
+                self.sets.push(glyphs);
+                Part::Set(self.sets.len() - 1)
+            }
+            Piece::Text(text) => Part::Text(text),
+        };
+        run.into_iter().map(part).collect()
+    }
+
     /// Ends the open block.
     fn close(&mut self, flow: &mut Flow) {
-        let mut parts = Vec::new();
-        for piece in flow.run.drain(..) {
-            parts.push(match piece {
-                Piece::Glyphs(glyphs) => {
-                    self.sets.push(glyphs);
-                    Part::Set(self.sets.len() - 1)
-                }
-                Piece::Text(text) => Part::Text(text),
-            });
-        }
+        let parts = self.parts(std::mem::take(&mut flow.run));
         if !parts.is_empty() {
             let level = flow.level;
             flow.blocks.push(Block::Text { level, parts });
@@ -451,11 +481,13 @@ impl Walk<'_> {
         flow.blocks.append(&mut flow.held);
     }
 
-    fn figure(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) -> Result<(), Error> {
+    fn figure(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) {
         let mut bbox: Option<Rect> = None;
         let mut index = None;
         for i in self.under(e, &stands_alone) {
-            self.used[i] = true;
+            if std::mem::replace(&mut self.used[i], true) {
+                continue;
+            }
             for g in self.owned(i).collect::<Vec<_>>() {
                 self.consumed[g] = true;
             }
@@ -494,208 +526,165 @@ impl Walk<'_> {
         if let Some(bbox) = bbox {
             let alt = e.alt.as_deref().or(e.actual_text.as_deref()).map(clean);
             let node = Node::Image { index, bbox, alt };
-            let image = Block::Node { node, bbox };
+            let image = Block::Image { node, bbox };
             match flow.run.is_empty() {
                 true => flow.blocks.push(image),
                 false => flow.held.push(image),
             }
         }
-        let mut kept = Vec::new();
-        find(e, &stands_alone, &mut kept);
-        for k in kept {
-            self.element(k, flow, sects)?;
-        }
-        Ok(())
+        self.kept(e, flow, sects);
     }
 
-    fn list(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) -> Result<(), Error> {
-        let mut items: Vec<Vec<Block>> = Vec::new();
-        let mut ordered = None;
+    /// Reads what a figure holds besides its picture.
+    fn kept(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) {
         for k in self.tree.kids(e, self.page.index()) {
-            let k = match k {
-                StructKid::Element(k) => k,
-                StructKid::MarkedContent(m) => {
-                    self.read(m, flow);
-                    continue;
+            match k {
+                StructKid::Element(k) if stands_alone(&k.standard) => self.element(k, flow, sects),
+                StructKid::Element(k) => self.kept(k, flow, sects),
+                _ => {}
+            }
+        }
+    }
+
+    fn list(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) {
+        let mut items: Vec<ListItem> = Vec::new();
+        for k in self.tree.kids(e, self.page.index()) {
+            match k {
+                StructKid::Element(k) if k.standard == "LI" => {
+                    let item = self.item(k, sects);
+                    items.push(item);
                 }
-                StructKid::Object(_) => continue,
-            };
-            let mut item = Flow::default();
-            match k.standard.as_str() {
-                "LI" => {
-                    self.item(k, &mut item, &mut ordered, sects)?;
-                    self.close(&mut item);
-                    items.push(item.blocks);
-                }
-                "L" => {
-                    self.element(k, &mut item, sects)?;
+                StructKid::Element(k) if k.standard == "L" => {
+                    let mut inner = Flow::default();
+                    self.element(k, &mut inner, sects);
                     match items.last_mut() {
-                        Some(last) => last.append(&mut item.blocks),
-                        None => items.push(item.blocks),
+                        Some(last) => last.blocks.append(&mut inner.blocks),
+                        None => items.push(ListItem {
+                            label: Vec::new(),
+                            text: None,
+                            blocks: inner.blocks,
+                        }),
                     }
                 }
-                _ => self.element(k, flow, sects)?,
+                k => self.kid(k, flow, sects),
             }
         }
         self.close(flow);
-        flow.blocks.push(Block::List {
-            ordered: ordered.unwrap_or(false),
-            items,
+        let labels: Vec<_> = items.iter().map(|i| i.text.as_deref()).collect();
+        let start = first_number(&labels).filter(|_| !self.in_cell);
+        let bullets = repeated_bullet(&labels);
+        let items = items.into_iter().map(|i| {
+            let mut blocks = i.blocks;
+            let shown = start.is_some() || bullets || i.text.as_deref().is_none_or(is_bullet);
+            if !shown {
+                match blocks.first_mut() {
+                    Some(Block::Text { parts, .. }) => drop(parts.splice(0..0, i.label)),
+                    _ => blocks.insert(
+                        0,
+                        Block::Text {
+                            level: None,
+                            parts: i.label,
+                        },
+                    ),
+                }
+            }
+            blocks
         });
-        Ok(())
+        let items = items.collect();
+        flow.blocks.push(Block::List { start, items });
     }
 
-    /// Reads a list item, dropping a label that is only a marker. `ordered` takes the kind of the
-    /// list's first label.
-    fn item(
-        &mut self,
-        e: &StructElement,
-        flow: &mut Flow,
-        ordered: &mut Option<bool>,
-        sects: usize,
-    ) -> Result<(), Error> {
+    fn item(&mut self, e: &StructElement, sects: usize) -> ListItem {
+        let mut flow = Flow::default();
+        let mut label = Flow::default();
         let replaced = self.replaced;
-        self.replace(e, flow);
+        self.replace(e, &mut flow);
         for k in self.tree.kids(e, self.page.index()) {
             match k {
-                StructKid::Element(k) if k.standard == "Lbl" => {
-                    let mut label = Flow::default();
-                    self.element(k, &mut label, sects)?;
-                    let mut text = String::new();
-                    for piece in &label.run {
-                        match piece {
-                            Piece::Glyphs(glyphs) => {
-                                let glyphs = glyphs.iter().map(|g| &self.content.glyphs[*g]);
-                                text.extend(glyphs.filter(|g| !g.hidden).map(|g| g.text.as_str()));
-                            }
-                            Piece::Text(t) => text.push_str(t),
-                        }
-                    }
-                    let kind = marker(&text);
-                    ordered.get_or_insert(kind.unwrap_or(false));
-                    if kind.is_none() {
-                        flow.run.append(&mut label.run);
-                    }
+                // Replacement text sits in the item's first glyph, which can be the label's.
+                StructKid::Element(k) if k.standard == "Lbl" && !self.replaced => {
+                    self.element(k, &mut label, sects);
                     flow.blocks.append(&mut label.blocks);
                     flow.held.append(&mut label.held);
                 }
-                StructKid::Element(k) => self.element(k, flow, sects)?,
-                StructKid::MarkedContent(m) => self.read(m, flow),
-                StructKid::Object(_) => {}
+                k => self.kid(k, &mut flow, sects),
             }
         }
         self.replaced = replaced;
-        Ok(())
-    }
-
-    fn table(
-        &mut self,
-        e: &Arc<StructElement>,
-        flow: &mut Flow,
-        sects: usize,
-    ) -> Result<(), Error> {
-        let under = self.under(e, &|role| role == "Caption");
-        if !under
-            .iter()
-            .any(|i| !self.content.marked_contents[*i].glyphs.is_empty())
-        {
-            return self.kids(e, flow, sects);
-        }
-        self.replace_cells(e);
-        let Some(found) = self.tagged_table(e)? else {
-            return self.kids(e, flow, sects);
-        };
-        let mut captions = Vec::new();
-        find(e, &|role| role == "Caption", &mut captions);
-        for c in captions {
-            self.element(c, flow, sects)?;
-        }
-        self.close(flow);
-        let bbox = found.bbox;
-        let table = self.cells(found)?;
-        if table.cells.iter().any(|c| !c.text.is_empty()) {
-            let node = Node::Table(table);
-            flow.blocks.push(Block::Node { node, bbox });
-        }
-        let mut figures = Vec::new();
-        find(e, &|role| role == "Figure", &mut figures);
-        for f in figures {
-            self.figure(f, flow, sects)?;
-        }
-        Ok(())
-    }
-
-    /// Applies `/ActualText` inside a table, whose cells are read as a whole.
-    fn replace_cells(&mut self, e: &StructElement) {
-        for k in elements(e).filter(|k| k.standard != "Caption") {
-            let replaced = self.replaced;
-            self.replace(k, &mut Flow::default());
-            self.replace_cells(k);
-            self.replaced = replaced;
-        }
-    }
-
-    /// The table as layout reads it, without glyphs already placed elsewhere.
-    fn tagged_table(&mut self, e: &Arc<StructElement>) -> Result<Option<table::Table>, Error> {
-        let glyphs = self.content.glyphs.iter_mut().enumerate();
-        let placed: Vec<usize> = glyphs
-            .filter(|(i, g)| self.consumed[*i] && !g.hidden)
-            .map(|(i, g)| {
-                g.hidden = true;
-                i
-            })
-            .collect();
-        let tree = StructTree {
-            roots: vec![Arc::clone(e)],
-            diagnostics: Vec::new(),
-        };
-        let found = table::tagged(
-            self.content,
-            &tree,
-            self.page.index(),
-            self.page.media_box(),
-            self.page.rotate(),
-            &self.page.display_matrix(),
-            None,
-            self.params,
-        )?;
-        for i in placed {
-            self.content.glyphs[i].hidden = false;
-        }
-        draft::add_diagnostics(&mut self.diagnostics, found.diagnostics);
-        // Tables nested in its cells follow it, and are in its text already.
-        Ok(found.tables.into_iter().next())
-    }
-
-    /// Marks the table's glyphs as placed, and numbers its rows from the first one here.
-    fn cells(&mut self, t: table::Table) -> Result<Table, Error> {
-        let layouts: Vec<_> = t.cells.iter().map(|c| &c.layout).collect();
-        let (page, params) = (self.page, self.params);
-        let texts = draft::cell_texts(&layouts, self.content, page, params, &mut self.diagnostics)?;
-        let mut rows: Vec<usize> = t.cells.iter().map(|c| c.row).collect();
-        rows.dedup();
-        let at = |row: usize| rows.partition_point(|r| *r < row);
-        let mut cells = Vec::with_capacity(t.cells.len());
-        for (c, text) in t.cells.into_iter().zip(texts) {
-            for g in draft::layout_glyphs(&c.layout) {
-                self.consumed[g] = true;
+        self.close(&mut flow);
+        let mut text = String::new();
+        for piece in &label.run {
+            match piece {
+                Piece::Glyphs(glyphs) => {
+                    let glyphs = glyphs.iter().map(|g| &self.content.glyphs[*g]);
+                    text.extend(glyphs.filter(|g| !g.hidden).map(|g| g.text.as_str()));
+                }
+                Piece::Text(t) => text.push_str(t),
             }
-            let row = at(c.row);
-            cells.push(Cell {
-                row,
-                col: c.col,
-                row_span: at(c.row.saturating_add(c.row_span)) - row,
-                col_span: c.col_span,
-                header: c.header,
-                text,
-            });
-            draft::add_diagnostics(&mut self.diagnostics, c.layout.diagnostics);
         }
-        Ok(Table {
-            rows: rows.len(),
-            cols: t.cols,
-            cells,
-        })
+        ListItem {
+            text: (!label.run.is_empty()).then_some(text),
+            label: self.parts(label.run),
+            blocks: flow.blocks,
+        }
+    }
+
+    fn table(&mut self, e: &StructElement, flow: &mut Flow, sects: usize) {
+        let (tree, page) = (self.tree, self.page.index());
+        let mut rows = Vec::new();
+        for k in tree.kids(e, page) {
+            match k {
+                StructKid::Element(k) if k.standard == "TR" => rows.push(k),
+                StructKid::Element(k)
+                    if matches!(k.standard.as_str(), "THead" | "TBody" | "TFoot") =>
+                {
+                    for k in tree.kids(k, page) {
+                        match k {
+                            StructKid::Element(k) if k.standard == "TR" => rows.push(k),
+                            k => self.kid(k, flow, sects),
+                        }
+                    }
+                }
+                k => self.kid(k, flow, sects),
+            }
+        }
+        let outer = std::mem::replace(&mut self.in_cell, true);
+        let mut cells = Vec::new();
+        let mut images = Vec::new();
+        for tr in rows {
+            let Some((row, places)) = tree.rows.get(&Arc::as_ptr(tr)) else {
+                continue;
+            };
+            let mut places = places.iter();
+            for k in &tr.children {
+                let StructKid::Element(cell) = k else {
+                    continue;
+                };
+                if !matches!(cell.standard.as_str(), "TH" | "TD") {
+                    continue;
+                }
+                let Some(place) = places.next() else {
+                    break;
+                };
+                let mut inner = Flow::default();
+                let replaced = self.replaced;
+                self.replace(cell, &mut inner);
+                self.kids(cell, &mut inner, sects);
+                self.replaced = replaced;
+                self.close(&mut inner);
+                take_images(&mut inner.blocks, &mut images);
+                cells.push(TableCell {
+                    row: *row,
+                    place: *place,
+                    header: cell.standard == "TH",
+                    blocks: inner.blocks,
+                });
+            }
+        }
+        self.in_cell = outer;
+        self.close(flow);
+        flow.blocks.push(Block::Table(cells));
+        flow.blocks.append(&mut images);
     }
 
     /// Groups the collected glyphs, and adds what no element reached.
@@ -738,60 +727,125 @@ impl Walk<'_> {
 
     /// The finished node and its box; `None` when it has no content.
     fn fill(&self, block: Block, layouts: &[Vec<Layout>]) -> Option<(Node, Option<Rect>)> {
+        let (mut lines, mut bbox) = (Vec::new(), None);
+        self.lines(&block, layouts, &mut lines, &mut bbox);
+        let node = match block {
+            Block::Text { level, .. } => {
+                let text = Some(join_lines(lines)).filter(|t| !t.is_empty())?;
+                match level {
+                    Some(level) => Node::Heading { level, text },
+                    None => Node::Paragraph { text },
+                }
+            }
+            Block::List { start, items } => {
+                let items = items.into_iter().map(|item| {
+                    let blocks = item.into_iter().filter_map(|b| self.fill(b, layouts));
+                    let mut nodes: Vec<Node> = blocks.map(|(node, _)| node).collect();
+                    if let Some(Node::Paragraph { text }) = nodes.first_mut() {
+                        *text = without_bullet(text).to_owned();
+                    }
+                    nodes
+                });
+                let mut items: Vec<Vec<Node>> = items.collect();
+                if start.is_none() || items.iter().all(Vec::is_empty) {
+                    items.retain(|i| !i.is_empty());
+                }
+                (!items.is_empty()).then_some(Node::List { start, items })?
+            }
+            Block::Table(cells) => Node::Table(self.fill_table(&cells, layouts)?),
+            Block::Image { node, .. } => node,
+        };
+        Some((node, bbox))
+    }
+
+    /// Collects the lines of text in a block, and widens `bbox` to hold it.
+    fn lines<'a>(
+        &self,
+        block: &'a Block,
+        layouts: &'a [Vec<Layout>],
+        out: &mut Vec<&'a str>,
+        bbox: &mut Option<Rect>,
+    ) {
         match block {
-            Block::Text { level, parts } => {
-                let mut lines: Vec<&str> = Vec::new();
-                let mut bbox = None;
-                for part in &parts {
+            Block::Text { parts, .. } => {
+                for part in parts {
                     match part {
                         Part::Set(i) => {
-                            let blocks = layouts
-                                .get(*i)
-                                .into_iter()
-                                .flatten()
-                                .flat_map(|l| &l.blocks);
-                            lines.extend(blocks.flat_map(|b| &b.lines).map(|l| l.text.as_str()));
+                            let blocks = layouts[*i].iter().flat_map(|l| &l.blocks);
+                            out.extend(blocks.flat_map(|b| &b.lines).map(|l| l.text.as_str()));
                             let set = self.sets[*i].iter().copied();
                             let display = self.page.display_matrix();
                             let here = draft::glyphs_box(self.content, &display, set);
-                            bbox = here.into_iter().chain(bbox).reduce(draft::union);
+                            *bbox = here.into_iter().chain(*bbox).reduce(draft::union);
                         }
-                        Part::Text(text) => lines.push(text),
+                        Part::Text(text) => out.push(text),
                     }
                 }
-                let text = join_lines(lines);
-                if text.is_empty() {
-                    return None;
-                }
-                let node = match level {
-                    Some(level) => Node::Heading { level, text },
-                    None => Node::Paragraph { text },
-                };
-                Some((node, bbox))
             }
-            Block::List { ordered, items } => {
-                let mut bbox = None;
-                let mut filled = Vec::new();
-                for item in items {
-                    let mut nodes = Vec::new();
-                    for (node, here) in item.into_iter().filter_map(|b| self.fill(b, layouts)) {
-                        nodes.push(match node {
-                            Node::Paragraph { text } if nodes.is_empty() => Node::Paragraph {
-                                text: without_bullet(&text).to_owned(),
-                            },
-                            _ => node,
-                        });
-                        bbox = here.into_iter().chain(bbox).reduce(draft::union);
-                    }
-                    if !nodes.is_empty() {
-                        filled.push(nodes);
-                    }
+            Block::List { items, .. } => {
+                for b in items.iter().flatten() {
+                    self.lines(b, layouts, out, bbox);
                 }
-                let items = filled;
-                (!items.is_empty()).then_some((Node::List { ordered, items }, bbox))
             }
-            Block::Node { node, bbox } => Some((node, Some(bbox))),
+            Block::Table(cells) => {
+                for b in cells.iter().flat_map(|c| &c.blocks) {
+                    self.lines(b, layouts, out, bbox);
+                }
+            }
+            Block::Image { bbox: here, .. } => {
+                *bbox = Some(bbox.map_or(*here, |b| draft::union(b, *here)));
+            }
         }
+    }
+
+    /// `None` when no cell has text. Its rows are numbered from the first one on this page.
+    fn fill_table(&self, cells: &[TableCell], layouts: &[Vec<Layout>]) -> Option<Table> {
+        let mut rows: Vec<usize> = cells.iter().map(|c| c.row).collect();
+        rows.dedup();
+        let at = |row: usize| rows.partition_point(|r| *r < row);
+        let filled = cells.iter().map(|c| {
+            let mut lines = Vec::new();
+            for b in &c.blocks {
+                self.lines(b, layouts, &mut lines, &mut None);
+            }
+            let row = at(c.row);
+            let end = at(c.row.saturating_add(c.place.row_span));
+            Cell {
+                row,
+                col: c.place.col,
+                row_span: end.saturating_sub(row).max(1),
+                col_span: c.place.col_span,
+                header: c.header,
+                text: join_lines(lines),
+            }
+        });
+        let filled: Vec<Cell> = filled.collect();
+        let ends = filled.iter().map(|c| c.col.saturating_add(c.col_span));
+        let table = Table {
+            rows: rows.len(),
+            cols: ends.max()?,
+            cells: filled,
+        };
+        table
+            .cells
+            .iter()
+            .any(|c| !c.text.is_empty())
+            .then_some(table)
+    }
+}
+
+/// Moves the pictures out of a cell's blocks: a cell holds only text.
+fn take_images(blocks: &mut Vec<Block>, out: &mut Vec<Block>) {
+    for mut b in std::mem::take(blocks) {
+        match &mut b {
+            Block::Image { .. } => {
+                out.push(b);
+                continue;
+            }
+            Block::List { items, .. } => items.iter_mut().for_each(|i| take_images(i, out)),
+            Block::Text { .. } | Block::Table(_) => {}
+        }
+        blocks.push(b);
     }
 }
 

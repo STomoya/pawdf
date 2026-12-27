@@ -4,7 +4,8 @@
 footers and page numbers. ``html_page`` and ``markdown_page`` export one page as it is.
 
 A tagged PDF's headings, lists, tables and figures come from its structure tree. On other pages,
-headings are told by their font size and tables by their ruling lines, and lists stay plain text.
+headings are told by their font size and tables by their ruling lines, and lists stay plain text. A
+list label stays in the text unless the list's own number or bullet stands for it.
 
 Pictures are referenced, not included. ``<img data-index="1">`` in HTML and
 ``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``. A figure drawn

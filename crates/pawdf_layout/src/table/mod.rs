@@ -12,7 +12,7 @@ mod tagged;
 
 pub use borderless::{BorderlessParams, borderless};
 pub use ruled::{RuledParams, ruled};
-pub use tagged::tagged;
+pub use tagged::{Slot, tagged, tagged_grid};
 
 use pawdf_reader::{Diagnostic, Matrix, PageContent, Point, Rect};
 

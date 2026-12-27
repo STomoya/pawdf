@@ -43,11 +43,11 @@ fn html_blocks_are_escaped_one_per_line() {
 #[test]
 fn html_nested_list() {
     let inner = Node::List {
-        ordered: true,
+        start: Some(1),
         items: vec![vec![p("x")], vec![p("y")]],
     };
     let list = Node::List {
-        ordered: false,
+        start: None,
         items: vec![vec![p("a")], vec![p("b"), inner], vec![p("c"), p("d")]],
     };
     assert_eq!(
@@ -127,11 +127,11 @@ fn markdown_escapes_only_what_would_start_a_block() {
 #[test]
 fn markdown_nested_lists_indent_by_marker_width() {
     let ul = Node::List {
-        ordered: false,
+        start: None,
         items: vec![vec![p("x")]],
     };
     let ol = Node::List {
-        ordered: true,
+        start: Some(1),
         items: vec![vec![p("a"), ul], vec![p("b"), p("c")]],
     };
     assert_eq!(markdown(&[ol]), "1. a\n   - x\n2. b\n\n   c");
@@ -207,4 +207,18 @@ fn markdown_text_cannot_open_a_tag() {
     ] {
         assert_eq!(markdown(&[node]), want);
     }
+}
+
+#[test]
+fn list_starts_at_its_first_number() {
+    let list = Node::List {
+        start: Some(9),
+        items: vec![vec![p("nine")], vec![], vec![p("eleven"), p("more")]],
+    };
+    let list = [list];
+    assert_eq!(
+        html(&list),
+        "<ol start=\"9\"><li>nine</li><li></li><li>eleven<p>more</p></li></ol>"
+    );
+    assert_eq!(markdown(&list), "9. nine\n10. \n11. eleven\n\n    more");
 }

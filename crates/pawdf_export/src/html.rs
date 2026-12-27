@@ -42,9 +42,12 @@ fn node(out: &mut String, n: &Node) -> fmt::Result {
     match n {
         Node::Heading { level, text } => write!(out, "<h{level}>{}</h{level}>", Escaped(text)),
         Node::Paragraph { text } => write!(out, "<p>{}</p>", Escaped(text)),
-        Node::List { ordered, items } => {
-            let tag = if *ordered { "ol" } else { "ul" };
-            write!(out, "<{tag}>")?;
+        Node::List { start, items } => {
+            let tag = if start.is_some() { "ol" } else { "ul" };
+            match start {
+                Some(n) if *n != 1 => write!(out, "<ol start=\"{n}\">")?,
+                _ => write!(out, "<{tag}>")?,
+            }
             for item in items {
                 out.push_str("<li>");
                 for (i, n) in item.iter().enumerate() {
