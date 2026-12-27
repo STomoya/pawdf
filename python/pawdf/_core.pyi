@@ -4,7 +4,7 @@ from typing import Literal, TypeAlias, final
 Matrix: TypeAlias = tuple[float, float, float, float, float, float]
 Rect: TypeAlias = tuple[float, float, float, float]
 Point: TypeAlias = tuple[float, float]
-ImageKind: TypeAlias = Literal['samples', 'jpeg', 'jpx', 'jbig2', 'ccitt']
+ImageKind: TypeAlias = Literal['samples', 'jpeg', 'jpx', 'jbig2', 'ccitt', 'unknown']
 FieldKind: TypeAlias = Literal[
     'text', 'checkbox', 'radio', 'push_button', 'combo_box', 'list_box', 'signature', 'unknown'
 ]
@@ -248,7 +248,7 @@ class SoftMask:
         """``/Decode`` array."""
     @property
     def kind(self) -> ImageKind:
-        """How ``data`` is encoded."""
+        """How ``data`` is encoded; ``'unknown'`` when a filter pawdf does not support left it undecoded."""
     @property
     def data(self) -> bytes:
         """Samples, or codec bytes."""
@@ -292,7 +292,7 @@ class Image:
         """``/Decode`` array."""
     @property
     def kind(self) -> ImageKind:
-        """How ``data`` is encoded."""
+        """How ``data`` is encoded; ``'unknown'`` when a filter pawdf does not support left it undecoded."""
     @property
     def data(self) -> bytes:
         """Samples after non-codec filters, or codec bytes."""

@@ -24,7 +24,10 @@ impl ImageParts {
     /// Bytes of image and soft-mask data.
     pub fn data_len(&self) -> usize {
         let len = |d: &ImageData| match d {
-            ImageData::Samples(b) | ImageData::Jpeg(b) | ImageData::Jpx(b) => b.len(),
+            ImageData::Samples(b)
+            | ImageData::Jpeg(b)
+            | ImageData::Jpx(b)
+            | ImageData::Unknown(b) => b.len(),
             ImageData::Jbig2 { data, globals } => data.len() + globals.as_ref().map_or(0, Vec::len),
             ImageData::Ccitt { data, .. } => data.len(),
         };
@@ -116,6 +119,7 @@ pub(crate) fn read_image(
         .and_then(|row| row.checked_mul(u64::from(height)));
     let decoded = stream.decode(at, diags);
     let data = match decoded.codec {
+        None if decoded.unknown => ImageData::Unknown(decoded.data),
         // Only raw samples are bounded by the dimensions; a codec's data is sized by its own
         // stream.
         None => {

@@ -544,3 +544,45 @@ fn non_stream_smask_and_globals_are_diagnosed() {
     );
     assert_eq!(kinds(&c), [DiagnosticKind::BadImage]);
 }
+
+#[test]
+fn data_behind_an_unknown_filter_is_not_samples() {
+    let size = "/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8";
+    for (filter, data, left) in [
+        ("/Bogus", &b"xy"[..], &b"xy"[..]),
+        ("[/ASCIIHexDecode /Bogus]", b"0102>", &[1, 2]),
+        ("[/Bogus /DCTDecode]", b"xy", b"xy"),
+        // Its length says nothing about the samples.
+        ("/Bogus", b"x", b"x"),
+    ] {
+        let c = with_image(&format!("{size} /Filter {filter}"), data);
+        assert_eq!(c.images[0].data, ImageData::Unknown(left.to_vec()));
+        assert_eq!(kinds(&c), [DiagnosticKind::UnknownFilter], "{filter}");
+    }
+    let mask = stream(
+        &format!("/Type /XObject /Subtype /Image {size} /Filter /Bogus"),
+        b"xy",
+    );
+    let im = stream(
+        &format!("/Type /XObject /Subtype /Image {size} /SMask 6 0 R"),
+        b"ab",
+    );
+    let c = run(
+        b"/Im1 Do",
+        "<< /XObject << /Im1 5 0 R >> >>",
+        &[(5, &im), (6, &mask)],
+    );
+    assert_eq!(c.images[0].data, ImageData::Samples(b"ab".to_vec()));
+    let mask = c.images[0].smask.as_ref().unwrap();
+    assert_eq!(mask.data, ImageData::Unknown(b"xy".to_vec()));
+}
+
+#[test]
+fn damaged_data_of_a_known_filter_is_samples() {
+    let c = with_image(
+        "/Width 2 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode",
+        b"0102x",
+    );
+    assert_eq!(c.images[0].data, ImageData::Samples(vec![1, 2]));
+    assert_eq!(kinds(&c), [DiagnosticKind::FilterError]);
+}

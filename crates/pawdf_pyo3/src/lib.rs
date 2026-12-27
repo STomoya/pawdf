@@ -102,6 +102,7 @@ fn image_kind(d: &r::ImageData) -> &'static str {
         r::ImageData::Jpx(_) => "jpx",
         r::ImageData::Jbig2 { .. } => "jbig2",
         r::ImageData::Ccitt { .. } => "ccitt",
+        r::ImageData::Unknown(_) => "unknown",
     }
 }
 
@@ -111,7 +112,8 @@ fn take_image_bytes(d: &mut r::ImageData) -> Vec<u8> {
         | r::ImageData::Jpeg(b)
         | r::ImageData::Jpx(b)
         | r::ImageData::Jbig2 { data: b, .. }
-        | r::ImageData::Ccitt { data: b, .. } => std::mem::take(b),
+        | r::ImageData::Ccitt { data: b, .. }
+        | r::ImageData::Unknown(b) => std::mem::take(b),
     }
 }
 
