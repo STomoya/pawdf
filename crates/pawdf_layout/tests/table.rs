@@ -488,7 +488,7 @@ fn row_span_ends_after_its_rows() {
             vec![
                 el("TR", vec![span(td(0), 2, 1), td(0)]),
                 el("TR", vec![td(1)]),
-                el("TR", vec![td(2), el("TD", vec![mc_on(0, 0), mc_on(0, 0)])]),
+                el("TR", vec![td(2), el("TD", vec![mc_on(0, 3), mc_on(0, 3)])]),
             ],
         )],
         None,
@@ -498,10 +498,10 @@ fn row_span_ends_after_its_rows() {
         g,
         [
             (0, 0, s("a")),
-            (0, 1, s("a")),
+            (0, 1, s("")),
             (1, 1, s("b")),
             (2, 0, s("c")),
-            (2, 1, s("a")),
+            (2, 1, s("d")),
         ]
     );
 }
@@ -620,7 +620,7 @@ fn multi_page_table_gives_each_page_its_rows() {
             (0, 1, s("b")),
             (1, 0, s("c")),
             (1, 1, s("d")),
-            (1, 2, s("d")),
+            (1, 2, s("")),
         ]
     );
     assert_eq!(
@@ -642,4 +642,75 @@ fn table_with_content_only_in_its_foot_is_kept() {
     let foot = el("TFoot", vec![el("TR", vec![td(0)])]);
     let got = run(&abcd(), vec![el("Table", vec![foot])], None);
     assert_eq!(grid(&got[0]), [(0, 0, 1, 1, false, s("a"))]);
+}
+
+fn texts(t: &Table) -> Vec<String> {
+    grid(t).into_iter().map(|c| c.5).collect()
+}
+
+#[test]
+fn shared_content_is_in_the_first_cell_only() {
+    let t = el(
+        "Table",
+        vec![
+            el("TR", vec![td(0), td(0), td(1)]),
+            el("TR", vec![td(0), td(1)]),
+        ],
+    );
+    let [t] = &run(&abcd(), vec![t], None)[..] else {
+        panic!()
+    };
+    assert_eq!(texts(t), ["a", "", "b", "", ""]);
+    assert_eq!((t.rows, t.cells[3].row, t.cells[3].bbox), (2, 1, None));
+}
+
+#[test]
+fn shared_content_is_in_the_first_table_only() {
+    let table = |cells| el("Table", vec![el("TR", cells)]);
+    let roots = vec![
+        table(vec![td(0)]),
+        table(vec![td(0), td(1)]),
+        table(vec![td(1)]),
+    ];
+    let tables = run(&abcd(), roots, None);
+    let tables: Vec<_> = tables.iter().map(texts).collect();
+    assert_eq!(tables, [vec!["a"], vec!["", "b"]]);
+}
+
+#[test]
+fn content_of_nested_sequences_is_in_one_cell() {
+    let mut c = abcd();
+    c.marked_contents[0].glyphs = 0..3;
+    let t = el("Table", vec![el("TR", vec![td(1), td(0), td(2)])]);
+    let tables = run(&c, vec![t], None);
+    let glyphs = |c: &pawdf_layout::table::Cell| {
+        let lines = c.layout.blocks.iter().flat_map(|b| &b.lines);
+        lines.flat_map(|l| l.glyphs.clone()).collect::<Vec<_>>()
+    };
+    let glyphs: Vec<_> = tables[0].cells.iter().map(glyphs).collect();
+    assert_eq!(glyphs, [vec![1], vec![0, 2], vec![]]);
+}
+
+#[test]
+fn nested_table_repeats_content_once() {
+    let inner = || el("Table", vec![el("TR", vec![td(1), td(1)])]);
+    let row = vec![td(0), el("TD", vec![inner()]), el("TD", vec![inner()])];
+    let tables = run(&abcd(), vec![el("Table", vec![el("TR", row)])], None);
+    let tables: Vec<_> = tables.iter().map(texts).collect();
+    assert_eq!(tables, [vec!["a", "b", ""], vec!["b", ""]]);
+}
+
+#[test]
+fn ranges_past_the_glyphs_are_ignored() {
+    let mut c = abcd();
+    c.marked_contents[1].glyphs = 1..9;
+    c.marked_contents[2].glyphs = 8..9;
+    let t = el("Table", vec![el("TR", vec![td(0), td(1), td(2)])]);
+    let tables = run(&c, vec![t], None);
+    let glyphs = |c: &pawdf_layout::table::Cell| {
+        let lines = c.layout.blocks.iter().flat_map(|b| &b.lines);
+        lines.map(|l| l.glyphs.len()).sum::<usize>()
+    };
+    let glyphs: Vec<_> = tables[0].cells.iter().map(glyphs).collect();
+    assert_eq!(glyphs, [1, 3, 0]);
 }

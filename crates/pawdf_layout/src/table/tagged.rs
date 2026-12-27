@@ -1,6 +1,6 @@
 //! Route 1: tables from the structure tree of a tagged PDF.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use pawdf_reader::{Matrix, PageContent, Rect, Rotation, StructElement, StructKid, StructTree};
@@ -16,7 +16,8 @@ use crate::pdfminer::{self, Params};
 /// Rows are `TR` elements in the table, directly or in `THead`, `TBody` or `TFoot`; cells are
 /// the `TH` and `TD` elements of a row. Cells take the next free column, after the slots taken
 /// by spanning cells, as in HTML. A cell's content is all marked content under it on this
-/// page.
+/// page. Content that several cells reference is in the first of them, in tree order; the cells
+/// of nested tables count apart from those of the tables around them.
 ///
 /// A table is returned when it has glyphs on this page. Rows with content only on other pages
 /// are left out, and row indices count every row, so the parts of a table split across pages
@@ -57,11 +58,24 @@ pub fn tagged(
     }
     let mut tables = Vec::new();
     for e in &tree.roots {
-        find_tables(e, &mut tables);
+        find_tables(e, 0, &mut tables);
     }
+    let mut unclaimed: Vec<Unclaimed> = Vec::new();
     let mut kept = Vec::new();
-    let here = tables.into_iter().filter(|t| on_page(t, page, &sequences));
-    for p in here.filter_map(|t| place(t, page, &sequences)) {
+    for (depth, t) in tables {
+        if !on_page(t, page, &sequences) {
+            continue;
+        }
+        if unclaimed.len() <= depth {
+            unclaimed.resize_with(depth + 1, Unclaimed::default);
+        }
+        let p = place(
+            t,
+            page,
+            &sequences,
+            content.glyphs.len(),
+            &mut unclaimed[depth],
+        );
         let boxes: Vec<_> = p
             .cells
             .iter()
@@ -82,9 +96,9 @@ pub fn tagged(
         });
     }
     let sets: Vec<Vec<usize>> = kept
-        .iter()
-        .flat_map(|(p, _, _)| p.cells.iter())
-        .map(|c| c.glyphs.iter().flat_map(Range::clone).collect())
+        .iter_mut()
+        .flat_map(|(p, _, _)| p.cells.iter_mut())
+        .map(|c| std::mem::take(&mut c.glyphs))
         .collect();
     let (layouts, diagnostics) = pdfminer::analyze_sets(content, media_box, rotate, &sets, params)?;
     let mut layouts = layouts.into_iter();
@@ -118,14 +132,15 @@ pub fn tagged(
     })
 }
 
-/// Every `Table` element at or under `e`, in tree order. Recursion is bounded by the reader's
-/// depth limit.
-fn find_tables<'a>(e: &'a StructElement, out: &mut Vec<&'a StructElement>) {
-    if e.standard == "Table" {
-        out.push(e);
+/// Every `Table` element at or under `e`, in tree order, and how many are around it. Recursion is
+/// bounded by the reader's depth limit.
+fn find_tables<'a>(e: &'a StructElement, depth: usize, out: &mut Vec<(usize, &'a StructElement)>) {
+    let is_table = e.standard == "Table";
+    if is_table {
+        out.push((depth, e));
     }
     for k in elements(e) {
-        find_tables(k, out);
+        find_tables(k, depth + usize::from(is_table), out);
     }
 }
 
@@ -150,21 +165,19 @@ fn row_cells(row: &StructElement) -> impl Iterator<Item = &StructElement> {
     elements(row).filter(|c| matches!(c.standard.as_str(), "TH" | "TD"))
 }
 
-/// Calls `f` with the glyph ranges of each sequence under `e` on `page`, in tree order, until it
-/// returns true; whether it did.
+/// Calls `f` with the key and the glyph ranges of each sequence under `e` on `page`, in tree
+/// order, until it returns true; whether it did.
 fn any_sequence(
     e: &StructElement,
     page: usize,
     sequences: &Sequences,
-    f: &mut impl FnMut(&[Range<usize>]) -> bool,
+    f: &mut impl FnMut(Key, &[Range<usize>]) -> bool,
 ) -> bool {
     e.children.iter().any(|k| match k {
         StructKid::Element(e) => any_sequence(e, page, sequences, f),
         StructKid::MarkedContent(m) => {
-            m.page == Some(page)
-                && sequences
-                    .get(&(m.stream.map(|r| r.num), m.mcid))
-                    .is_some_and(|s| f(s))
+            let key = (m.stream.map(|r| r.num), m.mcid);
+            m.page == Some(page) && sequences.get(&key).is_some_and(|s| f(key, s))
         }
         StructKid::Object(_) => false,
     })
@@ -174,7 +187,7 @@ fn any_sequence(
 fn on_page(table: &StructElement, page: usize, sequences: &Sequences) -> bool {
     rows(table)
         .flat_map(row_cells)
-        .any(|c| any_sequence(c, page, sequences, &mut |_| true))
+        .any(|c| any_sequence(c, page, sequences, &mut |_, _| true))
 }
 
 struct Part {
@@ -189,13 +202,58 @@ struct RawCell {
     row_span: usize,
     col_span: usize,
     header: bool,
-    /// Glyph index ranges, sorted and merged, so content referenced twice is counted once.
-    glyphs: Vec<Range<usize>>,
+    /// Glyph indices, each once.
+    glyphs: Vec<usize>,
 }
 
-/// Glyph ranges of the marked-content sequences on a page, by `(stream object number, MCID)`.
-/// Generations are ignored, as `File::resolve` does.
-type Sequences = HashMap<(Option<u32>, u32), Vec<Range<usize>>>;
+/// `(stream object number, MCID)` of a marked-content sequence. Generations are ignored, as
+/// `File::resolve` does.
+type Key = (Option<u32>, u32);
+
+/// Glyph ranges of the marked-content sequences on a page.
+type Sequences = HashMap<Key, Vec<Range<usize>>>;
+
+/// The content that no cell has yet, so that a small file cannot repeat it without bound.
+#[derive(Default)]
+struct Unclaimed {
+    /// Spares each cell a pass over the ranges of a sequence that is gone.
+    claimed: HashSet<Key>,
+    /// For each glyph and the end, itself while unclaimed, else a later one to go on from.
+    next: Vec<usize>,
+}
+
+impl Unclaimed {
+    /// Moves what is left of a sequence to `out`, on a page of `count` glyphs.
+    fn claim(&mut self, key: Key, ranges: &[Range<usize>], count: usize, out: &mut Vec<usize>) {
+        if !self.claimed.insert(key) {
+            return;
+        }
+        if self.next.is_empty() {
+            self.next = (0..=count).collect();
+        }
+        for r in ranges {
+            let mut at = self.first(r.start.min(count));
+            while at < r.end.min(count) {
+                out.push(at);
+                self.next[at] = at + 1;
+                at = self.first(at + 1);
+            }
+        }
+    }
+
+    /// The first unclaimed glyph from `at` on, or the end.
+    fn first(&mut self, at: usize) -> usize {
+        let mut found = at;
+        while self.next[found] != found {
+            found = self.next[found];
+        }
+        let mut at = at;
+        while self.next[at] != at {
+            at = std::mem::replace(&mut self.next[at], found);
+        }
+        found
+    }
+}
 
 /// A cell's place on its table's grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,28 +313,34 @@ pub fn tagged_grid<'a>(
     (rows.len(), cols)
 }
 
-/// Places the table's cells on its grid and keeps the rows with content on `page`; `None` when
-/// no row has.
-fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Part> {
+/// Places the table's cells on its grid and keeps the rows with content on `page`, which has
+/// `count` glyphs.
+fn place(
+    table: &StructElement,
+    page: usize,
+    sequences: &Sequences,
+    count: usize,
+    unclaimed: &mut Unclaimed,
+) -> Part {
     let mut cells = Vec::new();
-    let mut ranges = Vec::new();
     let mut r = 0;
     let (rows, cols) = tagged_grid(table, |row, slots| {
         let first = cells.len();
         let mut here = false;
         for (cell, s) in row_cells(row).zip(slots) {
-            any_sequence(cell, page, sequences, &mut |s| {
-                ranges.extend_from_slice(s);
+            let mut glyphs = Vec::new();
+            any_sequence(cell, page, sequences, &mut |key, ranges| {
+                here = true;
+                unclaimed.claim(key, ranges, count, &mut glyphs);
                 false
             });
-            here |= !ranges.is_empty();
             cells.push(RawCell {
                 row: r,
                 col: s.col,
                 row_span: s.row_span,
                 col_span: s.col_span,
                 header: cell.standard == "TH",
-                glyphs: merge(&mut ranges),
+                glyphs,
             });
         }
         if !here {
@@ -284,28 +348,14 @@ fn place(table: &StructElement, page: usize, sequences: &Sequences) -> Option<Pa
         }
         r += 1;
     });
-    (!cells.is_empty()).then_some(Part { rows, cols, cells })
-}
-
-fn merge(ranges: &mut Vec<Range<usize>>) -> Vec<Range<usize>> {
-    ranges.retain(|r| !r.is_empty());
-    ranges.sort_unstable_by_key(|r| (r.start, r.end));
-    let mut out: Vec<Range<usize>> = Vec::new();
-    for r in ranges.drain(..) {
-        match out.last_mut() {
-            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
-            _ => out.push(r),
-        }
-    }
-    out
+    Part { rows, cols, cells }
 }
 
 /// Union of the boxes of a cell's visible glyphs with finite corners, in display space.
-fn cell_box(content: &PageContent, display: &Matrix, glyphs: &[Range<usize>]) -> Option<Rect> {
+fn cell_box(content: &PageContent, display: &Matrix, glyphs: &[usize]) -> Option<Rect> {
     glyphs
         .iter()
-        .flat_map(Range::clone)
-        .map_while(|g| content.glyphs.get(g))
+        .filter_map(|g| content.glyphs.get(*g))
         .filter(|g| !g.hidden)
         .map(|g| display.transform_rect(g.bbox))
         .filter(finite)
