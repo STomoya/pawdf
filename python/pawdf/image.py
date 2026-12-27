@@ -51,9 +51,9 @@ def to_pil(image: Image) -> PILImage.Image:
         The image as stored, without the placement, rotation or clipping of the page.
 
     Raises:
-        ValueError: The image or its soft mask is CCITT or JBIG2 data, or its color space is one
-            that Pillow cannot show, such as Lab, Separation or DeviceN, or a filter pawdf does not
-            know left the data undecoded.
+        ValueError: The image or its soft mask is CCITT or JBIG2 data, or data that a filter pawdf
+            does not support left undecoded, or its color space is one that Pillow cannot show, such
+            as Lab, Separation or DeviceN.
         OSError: The JPEG or JPEG 2000 data is broken.
         PIL.Image.DecompressionBombError: The image is over Pillow's size limit.
     """
@@ -107,9 +107,6 @@ def _loaded(image: PILImage.Image) -> PILImage.Image:
 
 
 def _samples(image: Image | SoftMask, components: int) -> PILImage.Image:
-    if not image.bpc:  # Only when an unknown filter left the data undecoded.
-        msg = 'unsupported bits per component: 0'
-        raise ValueError(msg)
     size = image.width, image.height
     limit = PILImage.MAX_IMAGE_PIXELS
     if limit is not None and size[0] * size[1] > 2 * limit:

@@ -398,6 +398,8 @@ pub enum ImageData {
         /// The decode parameters.
         params: CcittParams,
     },
+    /// Bytes still encoded with a filter that is not supported.
+    Unknown(Vec<u8>),
 }
 
 /// `CCITTFaxDecode` parameters (§7.4.6, Table 11).

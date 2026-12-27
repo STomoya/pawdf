@@ -292,11 +292,39 @@ def test_unsupported(space: bytes, extra: bytes, name: str) -> None:
         to_pil(_image(bytes(8), (1, 1), space, extra=extra))
 
 
-def test_undecoded_samples() -> None:
-    """Data behind an unknown filter has no known depth when the dictionary gives none."""
-    image = _image(bytes(4), (2, 2), extra=b'/Filter [/Unknown /JPXDecode]', bpc=None)
-    with pytest.raises(ValueError, match='bits per component: 0'):
+@pytest.mark.parametrize(
+    ('extra', 'bpc'),
+    [
+        (b'/Filter /Unknown', 8),
+        (b'/Filter [/ASCIIHexDecode /Unknown]', 8),
+        (b'/Filter [/Unknown /DCTDecode]', 8),
+        (b'/Filter [/Unknown /JPXDecode]', None),
+        (b'/Filter /Crypt /DecodeParms << /Name /Other >>', 8),
+        (b'/Filter (FlateDecode)', 8),
+    ],
+)
+def test_unknown_filter(extra: bytes, bpc: int | None) -> None:
+    """Data that a filter pawdf does not know left undecoded is not taken for samples."""
+    image = _image(b'00000000', (2, 2), extra=extra, bpc=bpc)
+    assert image.kind == 'unknown'
+    with pytest.raises(ValueError, match='unknown'):
         to_pil(image)
+
+
+def test_unknown_filter_of_a_mask() -> None:
+    """A soft mask is no different."""
+    image = _image(bytes(4), (2, 2), mask=_mask(bytes(4), (2, 2), b'/Filter /Unknown '))
+    assert image.smask
+    assert (image.kind, image.smask.kind) == ('samples', 'unknown')
+    with pytest.raises(ValueError, match='unknown'):
+        to_pil(image)
+
+
+def test_damaged_data_is_samples() -> None:
+    """What a known filter made of damaged data is real."""
+    image = _image(b'0910x', (2, 1), extra=b'/Filter /ASCIIHexDecode')
+    assert image.kind == 'samples'
+    assert _pixels(to_pil(image)) == [9, 16]
 
 
 def test_short_data_is_padded() -> None:

@@ -245,17 +245,9 @@ impl<'a> Interp<'a> {
             self.diags.push(DiagnosticKind::BadObject, at);
             return None;
         };
-        let before = self.diags.as_slice().len();
         let decoded = s.decode(at, &mut self.diags);
-        let unknown = self
-            .diags
-            .as_slice()
-            .get(before..)
-            .unwrap_or_default()
-            .iter()
-            .any(|d| d.kind == DiagnosticKind::UnknownFilter);
         // Undecodable bytes would only yield garbage operators; partial Flate output is kept.
-        if unknown {
+        if decoded.unknown {
             return None;
         }
         if decoded.codec.is_some() {

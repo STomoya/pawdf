@@ -28,10 +28,12 @@ pub enum Codec {
 /// The result of running a stream's filter chain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decoded {
-    /// Fully decoded bytes, or, when `codec` is set, the bytes still encoded with that codec.
+    /// Fully decoded bytes, or, when `codec` or `unknown` is set, the bytes still encoded.
     pub data: Vec<u8>,
     /// The codec filter decoding stopped at, with its `/DecodeParms` (empty if none).
     pub codec: Option<(Codec, Dict)>,
+    /// Whether decoding stopped at a filter that is not supported.
+    pub unknown: bool,
 }
 
 /// Why a filter could not produce complete output. Both variants carry the partial output.
@@ -98,6 +100,7 @@ impl Stream {
     /// resolved (`File::resolve` does this).
     pub fn decode(&self, location: Location, diags: &mut Diagnostics) -> Decoded {
         let mut data = self.raw.clone();
+        let mut unknown = false;
         for (name, params) in chain(&self.dict) {
             // §7.4.10: `File` strips a stream's crypt filter after decrypting with it, so one
             // left here is only usable when it changes nothing.
@@ -105,7 +108,7 @@ impl Stream {
                 match params.get(b"Name").and_then(Object::as_name) {
                     None | Some(b"Identity") => continue,
                     Some(_) => {
-                        diags.push(DiagnosticKind::UnknownFilter, location);
+                        unknown = true;
                         break;
                     }
                 }
@@ -126,15 +129,23 @@ impl Stream {
                     return Decoded {
                         data,
                         codec: Some((c, params)),
+                        unknown,
                     };
                 }
                 None => {
-                    diags.push(DiagnosticKind::UnknownFilter, location);
+                    unknown = true;
                     break;
                 }
             }
         }
-        Decoded { data, codec: None }
+        if unknown {
+            diags.push(DiagnosticKind::UnknownFilter, location);
+        }
+        Decoded {
+            data,
+            codec: None,
+            unknown,
+        }
     }
 }
 
@@ -199,7 +210,7 @@ mod tests {
         let mut d = Diagnostics::new();
         let s = stream(&[("Filter", name("Bogus"))], b"xyz");
         let out = s.decode(Location::File(9), &mut d);
-        assert_eq!(out.data, b"xyz");
+        assert_eq!((out.data, out.unknown), (b"xyz".to_vec(), true));
         assert_eq!(d.as_slice()[0].kind, DiagnosticKind::UnknownFilter);
         assert_eq!(d.as_slice()[0].location, Location::File(9));
     }
@@ -233,7 +244,8 @@ mod tests {
             ],
             b"xyz",
         );
-        assert_eq!(s.decode(Location::File(0), &mut d).data, b"xyz");
+        let out = s.decode(Location::File(0), &mut d);
+        assert_eq!((out.data, out.unknown), (b"xyz".to_vec(), true));
         assert_eq!(d.as_slice()[0].kind, DiagnosticKind::UnknownFilter);
     }
 
@@ -242,7 +254,7 @@ mod tests {
         let mut d = Diagnostics::new();
         let s = stream(&[("Filter", name("ASCIIHexDecode"))], b"41 42 x");
         let out = s.decode(Location::File(0), &mut d);
-        assert_eq!(out.data, b"AB");
+        assert_eq!((out.data, out.unknown), (b"AB".to_vec(), false));
         assert_eq!(d.as_slice()[0].kind, DiagnosticKind::FilterError);
     }
 
