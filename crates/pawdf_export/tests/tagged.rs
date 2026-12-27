@@ -1,0 +1,234 @@
+mod common;
+
+use common::K::{El, Mc};
+use common::{K, export, h, m, p, t, tagged};
+use pawdf_export::{Node, html, markdown};
+use pawdf_reader::Rect;
+
+fn el(role: &'static str, kids: Vec<K>) -> K {
+    El(role, "", kids)
+}
+
+/// The HTML of page 0 of a one-page document.
+fn page(content: &[String], roots: Vec<K>) -> String {
+    html(&export(&tagged(&[&content.concat()], roots), 0).nodes)
+}
+
+/// Line `mcid` of a page read top to bottom.
+fn line(mcid: u32, text: &str) -> String {
+    m(mcid, &t(10, 50, 700 - 30 * mcid, text))
+}
+
+#[test]
+fn headings_paragraphs_and_lists_in_tree_order() {
+    let c = [
+        m(1, &t(10, 50, 600, "Body")),
+        m(0, &t(10, 50, 700, "Title")),
+        m(2, &t(10, 50, 560, "1.")),
+        m(3, &t(10, 70, 560, "one")),
+        m(4, &t(10, 90, 540, "\\225")),
+        m(5, &t(10, 110, 540, "inner")),
+    ]
+    .concat();
+    let li = |label, body| el("LI", vec![el("Lbl", vec![Mc(0, label)]), el("LBody", body)]);
+    let inner = el("L", vec![li(4, vec![el("P", vec![Mc(0, 5)])])]);
+    let root = vec![
+        el("H1", vec![Mc(0, 0)]),
+        el("P", vec![Mc(0, 1)]),
+        el("L", vec![li(2, vec![Mc(0, 3), inner])]),
+    ];
+    let out = export(&tagged(&[&c], vec![el("Document", root)]), 0);
+    assert_eq!(
+        html(&out.nodes),
+        "<h1>Title</h1>\n<p>Body</p>\n<ol><li>one<ul><li>inner</li></ul></li></ol>"
+    );
+    assert_eq!(
+        markdown(&out.nodes),
+        "# Title\n\nBody\n\n1. one\n   - inner"
+    );
+}
+
+#[test]
+fn h_level_is_sect_depth() {
+    let sect = el("Sect", vec![el("Sect", vec![el("H", vec![Mc(0, 1)])])]);
+    let c = [line(0, "Top"), line(1, "Deep"), line(2, "Seven")];
+    let roots = vec![el("Title", vec![Mc(0, 0)]), sect, el("H7", vec![Mc(0, 2)])];
+    assert_eq!(
+        page(&c, roots),
+        "<h1>Top</h1>\n<h2>Deep</h2>\n<h6>Seven</h6>"
+    );
+}
+
+#[test]
+fn inline_elements_stay_in_their_paragraph() {
+    let c = "BT /F1 10 Tf 50 700 Td /Span <</MCID 0>> BDC (see ) Tj EMC \
+             /Span <</MCID 1>> BDC (this ) Tj EMC /Span <</MCID 2>> BDC (link) Tj EMC ET ";
+    let kids = vec![
+        Mc(0, 0),
+        el("Span", vec![Mc(0, 1)]),
+        el("Link", vec![Mc(0, 2)]),
+    ];
+    assert_eq!(
+        page(&[c.into()], vec![el("P", kids)]),
+        "<p>see this link</p>"
+    );
+}
+
+#[test]
+fn term_label_is_kept() {
+    let c = [
+        m(0, &t(10, 50, 700, "Article 5")),
+        m(1, &t(10, 120, 700, "text")),
+    ];
+    let item = el(
+        "LI",
+        vec![el("Lbl", vec![Mc(0, 0)]), el("LBody", vec![Mc(0, 1)])],
+    );
+    let want = "<ul><li>Article 5 text</li></ul>";
+    assert_eq!(page(&c, vec![el("L", vec![item])]), want);
+}
+
+#[test]
+fn table_with_spans_and_caption() {
+    let c = [
+        m(0, &t(10, 50, 700, "cap")),
+        m(1, &t(10, 50, 680, "h")),
+        m(2, &t(10, 50, 660, "a")),
+        m(3, &t(10, 150, 660, "X")),
+    ];
+    let head = El("TH", "/A << /O /Table /ColSpan 2 >>", vec![Mc(0, 1)]);
+    let replaced = El("Span", "/ActualText (b)", vec![Mc(0, 3)]);
+    let row = el(
+        "TR",
+        vec![el("TD", vec![Mc(0, 2)]), el("TD", vec![replaced])],
+    );
+    let kids = vec![el("Caption", vec![Mc(0, 0)]), el("TR", vec![head]), row];
+    assert_eq!(
+        page(&c, vec![el("Table", kids)]),
+        "<p>cap</p>\n<table><tr><th colspan=\"2\">h</th></tr><tr><td>a</td><td>b</td></tr></table>"
+    );
+}
+
+#[test]
+fn table_second_page_starts_at_row_zero() {
+    let (first, second) = (line(0, "one"), [line(0, "two"), line(1, "three")].concat());
+    let row = |page, mcid| el("TR", vec![el("TD", vec![Mc(page, mcid)])]);
+    let d = tagged(
+        &[&first, &second],
+        vec![el("Table", vec![row(0, 0), row(1, 0), row(1, 1)])],
+    );
+    let [Node::Table(t)] = &export(&d, 1).nodes[..] else {
+        panic!("no table");
+    };
+    let cells: Vec<_> = t.cells.iter().map(|c| (c.row, &c.text[..])).collect();
+    assert_eq!((t.rows, cells), (2, vec![(0, "two"), (1, "three")]));
+}
+
+#[test]
+fn artifacts_are_dropped_and_not_listed() {
+    let header = format!("/Artifact BMC {}EMC ", t(10, 50, 770, "Header"));
+    let c = [header, line(0, "Body"), line(1, "Footer")].concat();
+    let roots = vec![el("P", vec![Mc(0, 0)]), el("Artifact", vec![Mc(0, 1)])];
+    let out = export(&tagged(&[&c], roots), 0);
+    assert_eq!((out.nodes, out.removed), (vec![p("Body")], vec![]));
+}
+
+#[test]
+fn unreached_text_is_kept_in_place() {
+    let c = [line(0, "one"), t(10, 50, 685, "loose"), line(1, "two")];
+    let roots = vec![el("P", vec![Mc(0, 0)]), el("P", vec![Mc(0, 1)])];
+    assert_eq!(page(&c, roots), "<p>one</p>\n<p>loose</p>\n<p>two</p>");
+}
+
+#[test]
+fn figure_keeps_alt_and_caption() {
+    let picture = format!(
+        "q 200 0 0 100 50 500 cm /Im1 Do Q {}",
+        t(10, 60, 510, "axis")
+    );
+    let c = [m(0, &picture), m(1, &t(10, 50, 480, "caption"))];
+    let kids = vec![Mc(0, 0), el("Caption", vec![Mc(0, 1)])];
+    assert_eq!(
+        page(&c, vec![El("Figure", "/Alt (A cat)", kids)]),
+        "<img data-index=\"0\" data-bbox=\"50.00 200.00 250.00 300.00\" alt=\"A cat\">\n<p>caption</p>"
+    );
+}
+
+#[test]
+fn figure_in_a_sentence_does_not_split_it() {
+    let icon = m(1, "q 20 0 0 20 100 700 cm /Im1 Do Q ");
+    let c = [
+        m(0, &t(10, 50, 700, "before")),
+        icon,
+        m(2, &t(10, 85, 700, "after")),
+    ];
+    let kids = vec![Mc(0, 0), el("Figure", vec![Mc(0, 1)]), Mc(0, 2)];
+    let out = page(&c, vec![el("P", kids)]);
+    assert!(
+        out.starts_with("<p>before after</p>\n<img data-index=\"0\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn vector_figure_has_a_box_and_no_index() {
+    let c = m(0, "100 100 50 50 re f ");
+    let d = tagged(
+        &[&c],
+        vec![El("Figure", "/ActualText (E=mc)", vec![Mc(0, 0)])],
+    );
+    let image = Node::Image {
+        index: None,
+        bbox: Rect {
+            x0: 100.,
+            y0: 650.,
+            x1: 150.,
+            y1: 700.,
+        },
+        alt: Some("E=mc".into()),
+    };
+    assert_eq!(export(&d, 0).nodes, [image]);
+}
+
+#[test]
+fn element_actual_text() {
+    let c = "BT /F1 10 Tf 50 700 Td /Span <</MCID 0>> BDC (ef) Tj EMC \
+             /Span <</MCID 1>> BDC (X) Tj EMC /Span <</MCID 2>> BDC (cient) Tj EMC ET ";
+    let ligature = El("Span", "/ActualText (fi)", vec![Mc(0, 1)]);
+    let word = el("P", vec![Mc(0, 0), ligature, Mc(0, 2)]);
+    assert_eq!(page(&[c.into()], vec![word]), "<p>efficient</p>");
+
+    let logo = [m(0, "100 100 50 50 re f ")];
+    let title = El("H1", "/ActualText (Logo)", vec![Mc(0, 0)]);
+    assert_eq!(page(&logo, vec![title]), "<h1>Logo</h1>");
+
+    let (first, second) = (line(0, "ha"), line(0, "lf"));
+    let whole = El("P", "/ActualText (whole)", vec![Mc(0, 0), Mc(1, 0)]);
+    let d = tagged(&[&first, &second], vec![whole]);
+    assert_eq!(export(&d, 0).nodes, [p("whole")]);
+    assert_eq!(export(&d, 1).nodes, []);
+}
+
+#[test]
+fn text_appears_once() {
+    let twice = vec![el("P", vec![Mc(0, 0)]), el("P", vec![Mc(0, 0)])];
+    assert_eq!(page(&[line(0, "one")], twice), "<p>one</p>");
+
+    let nested = [m(0, &[t(10, 50, 700, "outer"), line(1, "inner")].concat())];
+    let both = vec![el("P", vec![Mc(0, 0)]), el("P", vec![Mc(0, 1)])];
+    assert_eq!(page(&nested, both), "<p>outer</p>\n<p>inner</p>");
+    let outer = vec![el("P", vec![Mc(0, 0)])];
+    assert_eq!(page(&nested, outer), "<p>outer inner</p>");
+}
+
+#[test]
+fn page_without_reached_content_takes_the_untagged_path() {
+    let second = [
+        t(24, 50, 740, "Big Title"),
+        t(10, 50, 650, "a longer line of body"),
+    ]
+    .concat();
+    let d = tagged(&[&line(0, "one"), &second], vec![el("P", vec![Mc(0, 0)])]);
+    let want = [h(1, "Big Title"), p("a longer line of body")];
+    assert_eq!(export(&d, 1).nodes, want);
+}

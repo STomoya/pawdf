@@ -78,18 +78,19 @@ pub(crate) fn sizes(content: &PageContent) -> Sizes {
 /// it, so that layout still groups the span where it is drawn.
 pub(crate) fn apply_actual_text(content: &mut PageContent) {
     for m in &content.marked_contents {
-        let (Some(text), Some(glyphs)) = (&m.actual_text, content.glyphs.get_mut(m.glyphs.clone()))
-        else {
-            continue;
-        };
-        replace_text(glyphs.iter_mut(), text);
+        if let Some(text) = &m.actual_text {
+            replace_text(&mut content.glyphs, m.glyphs.clone(), text);
+        }
     }
 }
 
-pub(crate) fn replace_text<'a>(glyphs: impl Iterator<Item = &'a mut Glyph>, text: &str) {
+/// Gives the first visible glyph `at` these indices all of `text`, and the others none.
+pub(crate) fn replace_text(glyphs: &mut [Glyph], at: impl IntoIterator<Item = usize>, text: &str) {
     let mut text = Some(text);
-    for g in glyphs.filter(|g| !g.hidden) {
-        g.text = text.take().unwrap_or_default().to_owned();
+    for i in at {
+        if let Some(g) = glyphs.get_mut(i).filter(|g| !g.hidden) {
+            g.text = text.take().unwrap_or_default().to_owned();
+        }
     }
 }
 
@@ -173,13 +174,23 @@ fn area(r: &Rect) -> f64 {
     (r.x1 - r.x0) * (r.y1 - r.y0)
 }
 
+/// The part of a user-space box inside the clip and the page, in display space.
+pub(crate) fn visible(bbox: Rect, clip: Option<Rect>, page: &Page) -> Option<Rect> {
+    let mut shown = bbox;
+    for by in clip.into_iter().chain([page.crop_box()]) {
+        let meet = shown.x0 <= by.x1 && by.x0 <= shown.x1 && shown.y0 <= by.y1 && by.y0 <= shown.y1;
+        if !meet {
+            return None;
+        }
+        shown = shown.intersect(&by);
+    }
+    Some(page.display_matrix().transform_rect(shown)).filter(finite)
+}
+
 /// The visible part of image `i` in display space; `None` when nothing of it shows.
 pub(crate) fn image_box(content: &PageContent, i: usize, page: &Page) -> Option<Rect> {
     let image = content.images.get(i).filter(|i| !i.hidden)?;
-    let clipped = image.clip.map_or(image.bbox, |c| c.intersect(&image.bbox));
-    let shown = page.crop_box().intersect(&clipped);
-    let bbox = page.display_matrix().transform_rect(shown);
-    (finite(&bbox) && area(&bbox) > 0.).then_some(bbox)
+    visible(image.bbox, image.clip, page).filter(|b| area(b) > 0.)
 }
 
 /// The images not `taken` by a tagged figure, without decoration.

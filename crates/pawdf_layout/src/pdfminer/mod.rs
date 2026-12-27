@@ -165,7 +165,7 @@ pub fn analyze_regions(
                 .collect()
         })
         .collect();
-    let (layouts, read) = analyze_sets(content, media_box, rotate, &sets, params);
+    let (layouts, read) = analyze_sets(content, media_box, rotate, &sets, params)?;
     Ok(layouts
         .into_iter()
         .map(|mut l| {
@@ -175,18 +175,18 @@ pub fn analyze_regions(
         .collect())
 }
 
-/// Groups each set of glyph indices on its own, one [`Layout`] per set. Indices of hidden
-/// glyphs, of non-finite boxes, or past the page's glyphs are left out. `params` must be
-/// validated. Diagnostics from selecting the page's glyphs are returned once, not in each
-/// layout.
-pub(crate) fn analyze_sets(
+/// Groups each set of glyph indices on its own, one [`Layout`] per set, with boxes as for
+/// [`analyze`]. Indices of hidden glyphs, of non-finite boxes, or past the page's glyphs are left
+/// out. Diagnostics from selecting the page's glyphs are returned once, not in each layout.
+pub fn analyze_sets(
     content: &PageContent,
     media_box: Rect,
     rotate: Rotation,
     sets: &[Vec<usize>],
     params: &Params,
-) -> (Vec<Layout>, Vec<Diagnostic>) {
-    Selected::new(content, media_box, rotate).sets(sets, params)
+) -> Result<(Vec<Layout>, Vec<Diagnostic>), Error> {
+    params.validate()?;
+    Ok(Selected::new(content, media_box, rotate).sets(sets, params))
 }
 
 /// A page's selected glyphs, so that table detection selects them only once.

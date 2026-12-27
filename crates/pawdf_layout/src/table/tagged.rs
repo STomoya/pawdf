@@ -86,7 +86,7 @@ pub fn tagged(
         .flat_map(|(p, _, _)| p.cells.iter())
         .map(|c| c.glyphs.iter().flat_map(Range::clone).collect())
         .collect();
-    let (layouts, diagnostics) = pdfminer::analyze_sets(content, media_box, rotate, &sets, params);
+    let (layouts, diagnostics) = pdfminer::analyze_sets(content, media_box, rotate, &sets, params)?;
     let mut layouts = layouts.into_iter();
     let mut out = Vec::new();
     for (p, boxes, bbox) in kept {

@@ -59,9 +59,70 @@ fn is_cjk(c: char) -> bool {
         | '\u{20000}'..='\u{3ffff}')
 }
 
+/// Whether a list label is only a marker: `Some(true)` for a number, a letter or a roman numeral
+/// that counts, `Some(false)` for a bullet, `None` when it is text of its own.
+pub(crate) fn marker(label: &str) -> Option<bool> {
+    let label = label.trim();
+    let core = label.trim_matches(|c: char| !c.is_alphanumeric());
+    let number = core.chars().all(|c| c.is_numeric() || c == '.');
+    let single = core.chars().count() == 1;
+    if core.is_empty() {
+        Some(false)
+    } else if number || single || is_roman(core) {
+        // Word's round bullet is a bare `o`, and dingbat bullets map to bare letters.
+        Some(number || core.len() < label.len())
+    } else {
+        None
+    }
+}
+
+/// Whether `s` is a roman numeral below 400 as normally written, in one case.
+pub(crate) fn is_roman(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    if s.is_empty() || s != lower && s != s.to_ascii_uppercase() {
+        return false;
+    }
+    let up_to_three = |s: &str, one: char| s.chars().take(3).take_while(|c| *c == one).count();
+    let mut rest = &lower[up_to_three(&lower, 'c')..];
+    for (one, five, ten) in [('x', 'l', 'c'), ('i', 'v', 'x')] {
+        let pair = rest.strip_prefix(one);
+        rest = match pair.and_then(|r| r.strip_prefix([five, ten])) {
+            Some(r) => r,
+            None => {
+                let r = rest.strip_prefix(five).unwrap_or(rest);
+                &r[up_to_three(r, one)..]
+            }
+        };
+    }
+    rest.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markers() {
+        for label in ["1.", "(12)", "2.3.1", "a)", "(iv)", "XII.", "①", "３"] {
+            assert_eq!(marker(label), Some(true), "{label}");
+        }
+        for label in ["•", "-", "", " \u{f0b7} ", "o", "\u{fffd}"] {
+            assert_eq!(marker(label), Some(false), "{label}");
+        }
+        for label in ["Article 5", "API", "civil", "第1条"] {
+            assert_eq!(marker(label), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn roman_numerals() {
+        for s in ["i", "iv", "XII", "xcix", "ccclxxxviii"] {
+            assert!(is_roman(s), "{s}");
+        }
+        for s in ["", "iiii", "vv", "ic", "xivi", "Iv", "mix", "civil"] {
+            assert!(!is_roman(s), "{s}");
+        }
+    }
 
     #[test]
     fn lines_join() {

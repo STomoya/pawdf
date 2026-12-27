@@ -93,3 +93,48 @@ pub fn cell(row: usize, col: usize, text: &str) -> Cell {
 pub fn table(rows: usize, cols: usize, cells: Vec<Cell>) -> Node {
     Node::Table(Table { rows, cols, cells })
 }
+
+/// A structure tree under construction.
+pub enum K {
+    /// An element: its role, further dictionary entries, and its kids.
+    El(&'static str, &'static str, Vec<K>),
+    /// Marked content: its page and MCID.
+    Mc(usize, u32),
+}
+
+/// A tagged document with these pages and structure tree.
+pub fn tagged(pages: &[&str], roots: Vec<K>) -> Document {
+    let mut objects = vec![(100, String::new())];
+    let kids = kids(roots, 100, &mut objects);
+    objects[0].1 = format!("<< /Type /StructTreeRoot /K [{kids}] >>");
+    doc(
+        pages,
+        "/StructTreeRoot 100 0 R /MarkInfo << /Marked true >>",
+        &objects,
+    )
+}
+
+fn kids(kids: Vec<K>, parent: u32, objects: &mut Vec<(u32, String)>) -> String {
+    let mut out = String::new();
+    for k in kids {
+        out += &match k {
+            K::Mc(page, mcid) => {
+                format!("<< /Type /MCR /Pg {} 0 R /MCID {mcid} >> ", page_num(page))
+            }
+            K::El(role, extra, inner) => {
+                let num = 100 + objects.len() as u32;
+                objects.push((num, String::new()));
+                let inner = self::kids(inner, num, objects);
+                objects[num as usize - 100].1 =
+                    format!("<< /S /{role} /P {parent} 0 R {extra} /K [{inner}] >>");
+                format!("{num} 0 R ")
+            }
+        };
+    }
+    out
+}
+
+/// `body` as a marked-content sequence.
+pub fn m(mcid: u32, body: &str) -> String {
+    format!("/Span << /MCID {mcid} >> BDC {body}EMC ")
+}

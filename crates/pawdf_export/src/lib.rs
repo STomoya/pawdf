@@ -5,6 +5,7 @@
 mod draft;
 mod html;
 mod markdown;
+mod tagged;
 mod text;
 mod tree;
 mod untagged;
@@ -12,9 +13,9 @@ mod untagged;
 use std::fmt;
 
 use pawdf_layout::pdfminer::Params;
-use pawdf_reader::Page;
+use pawdf_reader::{Page, StructTree};
 
-use draft::Headings;
+use draft::{Draft, Headings};
 
 pub use html::html;
 pub use markdown::markdown;
@@ -69,7 +70,17 @@ impl From<pawdf_layout::Error> for Error {
 /// Exports one page. Headings are ranked by the sizes on this page alone, and running headers
 /// and footers stay in.
 pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
-    let draft = untagged::draft(page.content(), page, &options.params)?;
+    let tree = page.document().structure_tree();
+    let mut draft = draft(page, &tree, options)?;
+    draft.diagnostics.splice(0..0, tree.diagnostics);
     let headings = Headings::new(std::slice::from_ref(&draft));
     Ok(draft.finish(&headings))
+}
+
+fn draft(page: &Page, tree: &StructTree, options: &Options) -> Result<Draft, Error> {
+    let mut content = page.content();
+    match tagged::draft(&mut content, tree, page, &options.params)? {
+        Some(draft) => Ok(draft),
+        None => untagged::draft(content, page, &options.params),
+    }
 }
