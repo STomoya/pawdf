@@ -9,7 +9,7 @@ use pawdf_layout::{Block, Layout, Line, Orientation};
 use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
 
 use crate::Error;
-use crate::headings::{HEADING_SCALE, Headings, has_word, is_large};
+use crate::headings::{Headings, Style};
 use crate::text::join_lines;
 use crate::tree::{Node, PageExport};
 
@@ -28,6 +28,8 @@ pub(crate) struct Draft {
     pub tagged: bool,
     /// Of an untagged page; empty for a tagged one, whose headings are marked.
     pub sizes: Sizes,
+    /// How many of those characters are bold.
+    pub bold: usize,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -43,6 +45,7 @@ pub(crate) enum Kind {
         lines: usize,
         /// Its smallest glyph's, in half points.
         size: u32,
+        bold: bool,
     },
     Node(Node),
 }
@@ -240,40 +243,61 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
 }
 
 /// The page's visible text in reading order: one item per layout block, or more where a heading is
-/// set tight against other text.
+/// set tight against other text. `bold` tells which of the page's fonts are.
 pub(crate) fn text_items(
     content: &PageContent,
     page: &Page,
     params: &Params,
+    bold: &[bool],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Item>, Error> {
     let all = (0..content.glyphs.len()).collect();
     let layouts = group(content, page, params, &[all], diagnostics)?;
     let body = main_size(&sizes(content));
-    let same = |a: &Line, b: &Line| {
-        let (a, b) = (large(a, content, body), large(b, content, body));
-        a == b || a.max(b) < HEADING_SCALE * a.min(b)
+    let style = |l: &Line| {
+        let glyphs = || l.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
+        let size = main_size(&count_sizes(glyphs()));
+        Style::new(&l.text, size, is_bold(glyphs(), bold), body)
     };
+    let same = |a: &Line, b: &Line| style(a).continues(&style(b));
     let mut items = Vec::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
         let parts = layout.blocks.iter().flat_map(|b| b.lines.chunk_by(same));
-        let found = parts.filter_map(|lines| text_item(lines, content, page, i > 0));
+        let found = parts.filter_map(|lines| text_item(lines, content, page, bold, i > 0));
         insert_run(&mut items, found.collect());
     }
     Ok(items)
 }
 
-/// The size of a line that could be a heading over `body` text, else 0.
-fn large(line: &Line, content: &PageContent, body: u32) -> f64 {
-    let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
-    let size = main_size(&count_sizes(glyphs));
-    match is_large(size, body) && has_word(&line.text) {
-        true => f64::from(size),
-        false => 0.,
+/// How many characters there are, and how many of them are bold.
+pub(crate) fn count_bold<'a>(
+    glyphs: impl IntoIterator<Item = &'a Glyph>,
+    bold: &[bool],
+) -> (usize, usize) {
+    let (mut all, mut found) = (0, 0);
+    for g in glyphs {
+        if size(g).is_some() {
+            let n = g.text.chars().count();
+            all += n;
+            found += n * usize::from(bold.get(g.font).is_some_and(|b| *b));
+        }
     }
+    (all, found)
 }
 
-fn text_item(lines: &[Line], content: &PageContent, page: &Page, turned: bool) -> Option<Item> {
+/// Whether the text is bold, but for a stray symbol from another font.
+fn is_bold<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>, bold: &[bool]) -> bool {
+    let (all, found) = count_bold(glyphs, bold);
+    all > 0 && 100 * found >= 99 * all
+}
+
+fn text_item(
+    lines: &[Line],
+    content: &PageContent,
+    page: &Page,
+    bold: &[bool],
+    turned: bool,
+) -> Option<Item> {
     let text = join_lines(lines.iter().map(|l| l.text.as_str()));
     if text.is_empty() {
         return None;
@@ -287,6 +311,7 @@ fn text_item(lines: &[Line], content: &PageContent, page: &Page, turned: bool) -
             lines: lines.len(),
             // Turned text is a stamp or an axis label, never a heading.
             size: least.filter(|_| !turned).unwrap_or(0),
+            bold: is_bold(glyphs().filter_map(|g| content.glyphs.get(g)), bold),
         },
     })
 }

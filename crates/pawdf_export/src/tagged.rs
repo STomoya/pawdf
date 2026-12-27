@@ -691,7 +691,7 @@ impl Walk<'_> {
         for (g, consumed) in self.content.glyphs.iter_mut().zip(&self.consumed) {
             g.hidden |= consumed;
         }
-        let rest = draft::text_items(self.content, page, self.params, &mut self.diagnostics)?;
+        let rest = draft::text_items(self.content, page, self.params, &[], &mut self.diagnostics)?;
         let mut new: Vec<Item> = rest
             .into_iter()
             .map(|i| match i.kind {
@@ -709,6 +709,7 @@ impl Walk<'_> {
             height: draft::height(page),
             tagged: true,
             sizes: Default::default(),
+            bold: 0,
             diagnostics: self.diagnostics,
         })
     }

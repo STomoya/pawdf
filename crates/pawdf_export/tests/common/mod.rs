@@ -12,8 +12,8 @@ pub fn page_num(i: usize) -> usize {
     10 + 2 * i
 }
 
-/// A document of 600 × 800 pages with these contents. Resources: Helvetica `/F1`, a 64 × 64
-/// image `/Im1` and an 8 × 8 one `/Im2`. `catalog` is added to the catalog; `extra` holds
+/// A document of 600 × 800 pages with these contents. Resources: Helvetica `/F1` and
+/// `/F2`, its bold, a 64 × 64 image `/Im1` and an 8 × 8 one `/Im2`. `catalog` is added to the catalog; `extra` holds
 /// objects from 100.
 pub fn doc(pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
     rotated(0, pages, catalog, extra)
@@ -47,6 +47,10 @@ pub fn rotated(rotate: u32, pages: &[&str], catalog: &str, extra: &[(u32, String
             3,
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
         ),
+        (
+            6,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec(),
+        ),
         (4, image(64)),
         (5, image(8)),
     ];
@@ -56,7 +60,7 @@ pub fn rotated(rotate: u32, pages: &[&str], catalog: &str, extra: &[(u32, String
             n as u32,
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {} 0 R /Resources \
-                 << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R /Im2 5 0 R >> >> >>",
+                 << /Font << /F1 3 0 R /F2 6 0 R >> /XObject << /Im1 4 0 R /Im2 5 0 R >> >> >>",
                 n + 1
             )
             .into(),
@@ -71,6 +75,11 @@ pub fn rotated(rotate: u32, pages: &[&str], catalog: &str, extra: &[(u32, String
 /// Shows `s` at `(x, y)` in user space.
 pub fn t(size: u32, x: u32, y: u32, s: &str) -> String {
     format!("BT /F1 {size} Tf {x} {y} Td ({s}) Tj ET ")
+}
+
+/// As [`t`], in bold.
+pub fn tb(size: u32, x: u32, y: u32, s: &str) -> String {
+    t(size, x, y, s).replace("/F1", "/F2")
 }
 
 pub fn export(doc: &Document, page: usize) -> PageExport {

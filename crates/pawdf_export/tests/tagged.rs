@@ -1,7 +1,7 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{K, export, h, m, p, t, tagged};
+use common::{K, export, h, m, p, t, tagged, tb};
 use pawdf_export::{Node, html, markdown};
 use pawdf_reader::Rect;
 
@@ -138,6 +138,20 @@ fn unreached_text_is_kept_in_place() {
     let c = [line(0, "one"), t(10, 50, 685, "loose"), line(1, "two")];
     let roots = vec![el("P", vec![Mc(0, 0)]), el("P", vec![Mc(0, 1)])];
     assert_eq!(page(&c, roots), "<p>one</p>\n<p>loose</p>\n<p>two</p>");
+}
+
+#[test]
+fn unreached_bold_line_is_not_split_off() {
+    let c = [
+        line(0, "one"),
+        tb(10, 50, 500, "Bold line"),
+        t(10, 50, 488, "and plain text"),
+    ];
+    let roots = vec![el("P", vec![Mc(0, 0)])];
+    assert_eq!(
+        page(&c, roots),
+        "<p>one</p>\n<p>Bold line and plain text</p>"
+    );
 }
 
 #[test]

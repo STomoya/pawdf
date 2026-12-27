@@ -1,6 +1,6 @@
 mod common;
 
-use common::{cell, h, p, t, table};
+use common::{cell, h, p, t, table, tb};
 use pawdf_export::{Error, Node, Options, PageExport, html, markdown};
 use pawdf_reader::{DiagnosticKind, Rect};
 
@@ -294,4 +294,79 @@ fn slanted_text_is_whole_and_is_no_heading() {
         slanted(8., 45., 130, 100, "Feb"),
     ];
     assert_eq!(export(&ticks.concat()).nodes, [p("Jan"), p("Feb")]);
+}
+
+#[test]
+fn bold_line_is_a_heading() {
+    for below in [670, 688] {
+        let out = export(&[tb(10, 50, 700, "Encoders"), body(50, below, 3)].concat());
+        assert_eq!(out.nodes[0], h(1, "Encoders"), "{below}");
+        assert_eq!(out.nodes.len(), 2, "{out:?}");
+        assert_eq!(headings(&out).len(), 1);
+    }
+}
+
+#[test]
+fn bold_words_in_a_line_stay() {
+    let line =
+        "BT /F1 10 Tf 50 700 Td (Plain and ) Tj /F2 10 Tf (bold) Tj /F1 10 Tf ( words) Tj ET ";
+    let out = export(&[line, &body(50, 670, 3)].concat());
+    assert_eq!(out.nodes[0], p("Plain and bold words"));
+    assert!(headings(&out).is_empty());
+}
+
+#[test]
+fn four_bold_lines_are_a_paragraph() {
+    let bold: String = (0..4).map(|i| tb(10, 50, 700 - 12 * i, "bold")).collect();
+    let out = export(&[bold, body(50, 500, 6)].concat());
+    assert_eq!(out.nodes[0], p("bold bold bold bold"));
+    assert!(headings(&out).is_empty());
+}
+
+#[test]
+fn mostly_bold_text_has_no_bold_headings() {
+    let bold = body(50, 600, 6).replace("/F1", "/F2");
+    let c = [tb(10, 50, 700, "Encoders"), bold, body(50, 400, 2)].concat();
+    assert!(headings(&export(&c)).is_empty());
+    let large = [tb(14, 50, 700, "Encoders"), c].concat();
+    assert_eq!(headings(&export(&large)), [&h(1, "Encoders")]);
+}
+
+#[test]
+fn bold_text_smaller_than_the_body_is_no_heading() {
+    let out = export(&[tb(8, 50, 700, "Encoders"), body(50, 670, 3)].concat());
+    assert!(headings(&out).is_empty(), "{out:?}");
+}
+
+#[test]
+fn bold_captions_contents_and_values_are_no_headings() {
+    for text in [
+        "Table 5 Entries",
+        "Figure H.1 Flow",
+        "Table Annex L.1 Rules",
+        "Scope ........ 4",
+        "Scope . . . . 4",
+        "28.4",
+        "28.4 x",
+    ] {
+        let out = export(&[tb(10, 50, 700, text), body(50, 670, 3)].concat());
+        assert_eq!(out.nodes[0], p(text));
+        assert!(headings(&out).is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn bold_column_titles_are_no_headings() {
+    let titles = |xs: &[u32]| -> String { xs.iter().map(|x| tb(10, *x, 700, "Title")).collect() };
+    let three = export(&[titles(&[50, 250, 450]), body(50, 600, 3)].concat());
+    assert!(headings(&three).is_empty(), "{three:?}");
+    let two = export(&[titles(&[50, 350]), body(50, 600, 3)].concat());
+    assert_eq!(headings(&two).len(), 2, "{two:?}");
+}
+
+#[test]
+fn turned_bold_text_is_no_heading() {
+    let c = up(10, 20, 300, "Encoders").replace("/F1", "/F2");
+    let out = export(&[c, body(50, 670, 3)].concat());
+    assert!(headings(&out).is_empty(), "{out:?}");
 }
