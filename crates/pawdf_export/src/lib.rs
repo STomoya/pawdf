@@ -3,8 +3,10 @@
 #![warn(missing_docs)]
 
 mod html;
+mod markdown;
 mod text;
 mod tree;
 
 pub use html::html;
+pub use markdown::markdown;
 pub use tree::{Cell, Node, PageExport, Table};
