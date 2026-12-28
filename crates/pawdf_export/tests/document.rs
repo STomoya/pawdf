@@ -781,37 +781,131 @@ fn stray_numbers_do_not_put_a_style_above_its_section() {
     let contents = [
         tb(10, 50, 700, "1 First steps"),
         tb(10, 50, 660, "2 Reference"),
+        tb(10, 50, 620, "2.1.1.1.1 Details"),
     ];
-    let release = |s| [t(14, 50, 650, s), tb(10, 50, 550, "Bugfixes")];
+    let release = |s| {
+        [
+            t(14, 50, 650, s),
+            tb(10, 50, 550, "Bugfixes"),
+            tb(10, 50, 450, "Improvements"),
+        ]
+    };
     let doc = headed(&[&contents, &release("2.1.1 March"), &release("2.1.2 April")]);
     let want = [
         (1, "1 First steps"),
         (1, "2 Reference"),
+        (5, "2.1.1.1.1 Details"),
         (3, "2.1.1 March"),
         (4, "Bugfixes"),
+        (4, "Improvements"),
         (3, "2.1.2 April"),
         (4, "Bugfixes"),
+        (4, "Improvements"),
     ];
     assert_eq!(levels(&doc), at(&want));
 }
 
 #[test]
-fn a_style_numbered_as_deep_as_a_larger_one_keeps_its_level() {
+fn a_style_with_stray_numbers_does_not_count_for_smaller_ones() {
     let lines = [
-        t(18, 50, 680, "1 Alpha"),
-        t(14, 50, 620, "2 Beta"),
-        t(14, 50, 560, "Notes"),
+        t(18, 50, 700, "2.1.1 March"),
+        t(18, 50, 660, "2.1.2 April"),
+        t(14, 50, 620, "1 Setup"),
+        t(14, 50, 580, "Notes"),
+        t(14, 50, 540, "Remarks"),
+        tb(10, 50, 500, "1.1 Parts"),
+        tb(10, 50, 460, "Bugfixes"),
+        tb(10, 50, 420, "Improvements"),
+    ];
+    let want = [
+        (3, "2.1.1 March"),
+        (3, "2.1.2 April"),
+        (1, "1 Setup"),
+        (4, "Notes"),
+        (4, "Remarks"),
+        (2, "1.1 Parts"),
+        (4, "Bugfixes"),
+        (4, "Improvements"),
+    ];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn chapters_set_smaller_than_sections_keep_their_level() {
+    let lines = [
+        t(14, 50, 700, "1 INTRODUCTION"),
+        tb(14, 50, 640, "1.1 Aims"),
+        t(14, 50, 580, "2 METHODS"),
+        tb(14, 50, 520, "2.1 Data"),
+        t(14, 50, 460, "REFERENCES"),
+        tb(10, 50, 420, "1 First step"),
+        tb(10, 50, 380, "Note"),
+        tb(10, 50, 340, "Hint"),
+    ];
+    let want = [
+        (1, "1 INTRODUCTION"),
+        (2, "1.1 Aims"),
+        (1, "2 METHODS"),
+        (2, "2.1 Data"),
+        (1, "REFERENCES"),
+        (1, "1 First step"),
+        (3, "Note"),
+        (3, "Hint"),
+    ];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn stray_number_in_large_type_does_not_push_the_others_down() {
+    // Half of the sections' style has a number.
+    let chapter = |title, section| {
+        [
+            t(18, 50, 700, title),
+            t(14, 50, 640, section),
+            t(14, 50, 580, "Summary"),
+        ]
+    };
+    let doc = headed(&[
+        &[t(30, 50, 700, "1.4.1 is out"), t(18, 50, 600, "Foreword")],
+        &chapter("1 Setup", "1.1 Parts"),
+        &chapter("2 Use", "2.1 Modes"),
+    ]);
+    let want = [
+        (3, "1.4.1 is out"),
+        (1, "Foreword"),
+        (1, "1 Setup"),
+        (2, "1.1 Parts"),
+        (2, "Summary"),
+        (1, "2 Use"),
+        (2, "2.1 Modes"),
+        (2, "Summary"),
+    ];
+    assert_eq!(levels(&doc), at(&want));
+}
+
+#[test]
+fn few_numbers_count_when_as_deep_as_those_of_larger_styles() {
+    let lines = [
+        t(18, 50, 700, "1 Alpha"),
+        t(14, 50, 650, "2 Beta"),
+        t(14, 50, 600, "Notes"),
+        t(14, 50, 550, "Remarks"),
         tb(10, 50, 500, "2.1.1 Gamma"),
-        tb(10, 50, 440, "2.1.2 Delta"),
-        tb(10, 50, 380, "Remarks"),
+        tb(10, 50, 450, "Input"),
+        tb(10, 50, 400, "Output"),
+        tb(10, 50, 350, "2.1.2 Delta"),
+        tb(10, 50, 300, "Errors"),
     ];
     let want = [
         (1, "1 Alpha"),
         (1, "2 Beta"),
         (1, "Notes"),
+        (1, "Remarks"),
         (3, "2.1.1 Gamma"),
+        (3, "Input"),
+        (3, "Output"),
         (3, "2.1.2 Delta"),
-        (3, "Remarks"),
+        (3, "Errors"),
     ];
     assert_eq!(levels(&headed(&[&lines])), at(&want));
 }
