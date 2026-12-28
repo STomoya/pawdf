@@ -787,3 +787,124 @@ fn bold_run_is_judged_apart_from_one_of_another_size() {
     let out = export(&below.concat());
     assert_eq!(headings(&out), [&h(1, "Safety")], "{out:?}");
 }
+
+const FULL: &str = "This line of the text runs all the way to the edge";
+
+/// Each string on a line of its own, `step` below the last.
+fn spaced(size: u32, x: u32, y: u32, step: u32, lines: &[&str]) -> String {
+    let line = |(i, s): (usize, &&str)| t(size, x, y - step * i as u32, s);
+    lines.iter().enumerate().map(line).collect()
+}
+
+#[test]
+fn widely_spaced_lines_are_one_paragraph() {
+    let second = "and the next one is just as long as the one before";
+    let out = export(&spaced(10, 50, 700, 20, &[FULL, second, "until it ends."]));
+    assert_eq!(out.nodes, [p(&format!("{FULL} {second} until it ends."))]);
+}
+
+#[test]
+fn indented_two_line_paragraph_is_whole() {
+    let c = [
+        t(10, 50, 700, &format!("{FULL} of it.")),
+        t(10, 70, 650, FULL),
+        t(10, 50, 638, "and ends."),
+    ];
+    let want = [
+        p(&format!("{FULL} of it.")),
+        p(&format!("{FULL} and ends.")),
+    ];
+    assert_eq!(export(&c.concat()).nodes, want);
+}
+
+#[test]
+fn hanging_reference_is_whole() {
+    let c = [t(10, 50, 700, FULL), t(10, 80, 688, "arXiv, 2016.")];
+    assert_eq!(
+        export(&c.concat()).nodes,
+        [p(&format!("{FULL} arXiv, 2016."))]
+    );
+}
+
+#[test]
+fn word_broken_between_blocks_is_joined() {
+    let first = "This line of the text runs to the edge and contin-";
+    let out = export(&spaced(10, 50, 700, 20, &[first, "ues here."]));
+    let want = "This line of the text runs to the edge and continues here.";
+    assert_eq!(out.nodes, [p(want)]);
+}
+
+#[test]
+fn wrapped_heading_lines_join() {
+    let title = spaced(18, 50, 700, 34, &["A long title that goes on", "below"]);
+    let out = export(&[title, body(50, 600, 5)].concat());
+    assert_eq!(out.nodes[0], h(1, "A long title that goes on below"));
+}
+
+#[test]
+fn lines_that_do_not_go_on_stay_apart() {
+    let short = "This line of the text stops well before";
+    let contents = "Scope of this whole document ............ 4";
+    for (why, c) in [
+        ("not full", spaced(10, 50, 700, 20, &[short, FULL])),
+        ("blank line", spaced(10, 50, 700, 25, &[FULL, "Next."])),
+        (
+            "font size",
+            [t(10, 50, 700, FULL), t(8, 50, 682, "Next.")].concat(),
+        ),
+        (
+            "heading",
+            [tb(10, 50, 700, FULL), t(10, 50, 680, "Next.")].concat(),
+        ),
+        (
+            "heading below bold words",
+            [
+                mixed(
+                    700,
+                    "This line of the text runs all the way to ",
+                    "the edge",
+                    "",
+                ),
+                tb(10, 50, 680, "Scope"),
+            ]
+            .concat(),
+        ),
+        ("contents", spaced(10, 50, 700, 20, &[contents, "Terms"])),
+        ("narrow", spaced(10, 50, 700, 20, &["363k", "66.1"])),
+        (
+            "in the margin",
+            [t(10, 150, 700, FULL), t(10, 50, 682, "Next.")].concat(),
+        ),
+        (
+            "next column",
+            [t(10, 50, 100, FULL), t(10, 320, 700, "Next.")].concat(),
+        ),
+    ] {
+        let out = export(&c);
+        assert_eq!(out.nodes.len(), 2, "{why}: {out:?}");
+    }
+}
+
+#[test]
+fn full_heading_does_not_take_the_next_one() {
+    for next in [t(16, 50, 672, "Selecting"), t(18, 50, 670, "3.1.2")] {
+        let c = [t(18, 50, 700, "A long title that goes on"), next];
+        let out = export(&[c.concat(), body(50, 600, 5)].concat());
+        assert_eq!(out.nodes[0], h(1, "A long title that goes on"), "{out:?}");
+    }
+}
+
+#[test]
+fn page_number_does_not_join_a_full_line() {
+    let out = export(&[t(10, 50, 60, FULL), t(10, 160, 42, "13")].concat());
+    assert_eq!(out.nodes, [p(FULL), p("13")]);
+}
+
+#[test]
+fn turned_lines_join_as_read() {
+    let c = [up(10, 200, 50, FULL), up(10, 220, 50, "until it ends.")].concat();
+    let want = [p(&format!("{FULL} until it ends."))];
+    assert_eq!(export(&c).nodes, want);
+    let out = common::export(&common::rotated(90, &[&c], "", &[]), 0);
+    assert_eq!(out.nodes, want);
+}

@@ -55,7 +55,7 @@ fn joins_cjk(a: char, b: char) -> bool {
 
 /// Chinese and Japanese characters and punctuation, written without spaces between words. Not
 /// Hangul: Korean uses spaces.
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c,
         // Fonts can map everyday characters to the radicals at the start of this range.
         '\u{2e80}'..='\u{312f}'
