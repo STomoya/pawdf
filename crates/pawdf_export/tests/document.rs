@@ -775,3 +775,43 @@ fn note_does_not_outvote_short_fields() {
     ];
     assert_eq!(levels(&pages(&[c.concat()])), at(&[(1, "Invoice")]));
 }
+
+#[test]
+fn stray_numbers_do_not_put_a_style_above_its_section() {
+    let contents = [
+        tb(10, 50, 700, "1 First steps"),
+        tb(10, 50, 660, "2 Reference"),
+    ];
+    let release = |s| [t(14, 50, 650, s), tb(10, 50, 550, "Bugfixes")];
+    let doc = headed(&[&contents, &release("2.1.1 March"), &release("2.1.2 April")]);
+    let want = [
+        (1, "1 First steps"),
+        (1, "2 Reference"),
+        (3, "2.1.1 March"),
+        (4, "Bugfixes"),
+        (3, "2.1.2 April"),
+        (4, "Bugfixes"),
+    ];
+    assert_eq!(levels(&doc), at(&want));
+}
+
+#[test]
+fn a_style_numbered_as_deep_as_a_larger_one_keeps_its_level() {
+    let lines = [
+        t(18, 50, 680, "1 Alpha"),
+        t(14, 50, 620, "2 Beta"),
+        t(14, 50, 560, "Notes"),
+        tb(10, 50, 500, "2.1.1 Gamma"),
+        tb(10, 50, 440, "2.1.2 Delta"),
+        tb(10, 50, 380, "Remarks"),
+    ];
+    let want = [
+        (1, "1 Alpha"),
+        (1, "2 Beta"),
+        (1, "Notes"),
+        (3, "2.1.1 Gamma"),
+        (3, "2.1.2 Delta"),
+        (3, "Remarks"),
+    ];
+    assert_eq!(levels(&headed(&[&lines])), at(&want));
+}

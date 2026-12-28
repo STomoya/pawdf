@@ -208,11 +208,15 @@ impl Headings {
                     .or_default() += 1;
             }
         }
-        let common = depths.iter().filter_map(|(look, depths)| {
+        // A few stray numbers, as on a contents page, would put a style above a larger one.
+        let mut deepest = 0;
+        for (look, depths) in depths.iter().rev() {
             let most = depths.iter().max_by_key(|(d, n)| (**n, Reverse(**d)));
-            most.map(|(depth, _)| (*look, *depth))
-        });
-        new.levels = common.collect();
+            if let Some((depth, _)) = most.filter(|(d, _)| **d >= deepest) {
+                deepest = *depth;
+                new.levels.insert(*look, *depth);
+            }
+        }
         new
     }
 
