@@ -594,3 +594,34 @@ fn lines_that_are_no_running_lines_are_kept() {
     on(&all, &|_| 600, "Further in");
     on(&[5], &|_| 700, "42");
 }
+
+#[test]
+fn bold_header_set_lower_on_one_page_is_no_heading() {
+    let header = |i| [tb(10, 50, if i == 3 { 756 } else { 770 }, "Annual Report")];
+    let contents: Vec<_> = (0..8).map(header).collect();
+    let contents: Vec<&[String]> = contents.iter().map(|c| &c[..]).collect();
+    assert_eq!(levels(&headed(&contents)), []);
+}
+
+#[test]
+fn header_set_against_the_text_does_not_take_it_along() {
+    let page = |s: &&str| {
+        let body = format!("the first line under it is about {s}");
+        [t(10, 50, 770, "Annual Report"), t(10, 50, 758, &body)].concat()
+    };
+    let out = export(&pages(&SECTIONS.iter().map(page).collect::<Vec<_>>()));
+    for (page, s) in out.iter().zip(SECTIONS) {
+        assert!(format!("{:?}", page.nodes).contains(&format!("about {s}")));
+    }
+}
+
+#[test]
+fn running_lines_of_turned_pages_are_removed() {
+    let turned = |x: u32, s: &str| format!("BT /F1 10 Tf 0 1 -1 0 {x} 50 Tm ({s}) Tj ET ");
+    let page = |i: usize| [turned(30, SECTIONS[i / 3]), turned(300, "body")].concat();
+    let contents: Vec<String> = (0..12).map(page).collect();
+    let contents: Vec<&str> = contents.iter().map(String::as_str).collect();
+    for page in export(&common::rotated(90, &contents, "", &[])) {
+        assert_eq!(page.nodes, [p("body")]);
+    }
+}

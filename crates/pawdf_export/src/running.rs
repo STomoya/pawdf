@@ -22,6 +22,7 @@ const NEXT_PAGE: usize = 2;
 /// Takes them out of the drafts, returning the text taken from each page.
 pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
     let body = body(drafts);
+    clear_headers(drafts, body);
     let mut repeated = repeated(drafts).into_iter();
     let mut removed = Vec::with_capacity(drafts.len());
     for d in &mut *drafts {
@@ -44,12 +45,11 @@ pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
         }
         removed.push(taken);
     }
-    clear_headers(drafts, body);
     removed
 }
 
-/// Takes bold headers that are on too few pages to be removed, as those of an annex, for plain
-/// text: they are no headings.
+/// Takes bold headers of nearby pages for plain text: those that are not removed, as they are on too
+/// few pages or a little further in on one, are no headings.
 fn clear_headers(drafts: &mut [Draft], body: u32) {
     let mut found: HashMap<Header, Vec<usize>> = HashMap::new();
     for (page, d) in drafts.iter().enumerate().filter(|(_, d)| !d.tagged) {
@@ -191,7 +191,7 @@ fn line(item: &Item, height: f64) -> Option<(String, f64)> {
 /// Whether the item is in this share of the page at its top; `None` when it is not at the bottom
 /// either.
 fn edge(item: &Item, height: f64, band: f64) -> Option<bool> {
-    let b = item.bbox?;
+    let b = item.bbox.filter(|_| height > 0.)?;
     let top = b.y1 <= band * height;
     (top || b.y0 >= (1. - band) * height).then_some(top)
 }
@@ -206,4 +206,26 @@ fn without_numbers(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pawdf_reader::Rect;
+
+    #[test]
+    fn page_without_a_height_has_no_edge() {
+        let item = Item {
+            bbox: Some(Rect {
+                x0: 0.,
+                y0: -10.,
+                x1: 50.,
+                y1: 0.,
+            }),
+            kind: Kind::Node(crate::Node::Paragraph {
+                text: String::new(),
+            }),
+        };
+        assert_eq!(edge(&item, 0., BAND), None);
+    }
 }
