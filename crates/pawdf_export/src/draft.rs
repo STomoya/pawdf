@@ -29,6 +29,8 @@ pub(crate) struct Draft {
     pub tagged: bool,
     /// Of an untagged page; empty for a tagged one, whose headings are marked.
     pub sizes: Sizes,
+    /// Those of them in wide lines.
+    pub wide: Sizes,
     /// How many of those characters are bold.
     pub bold: usize,
     pub diagnostics: Vec<Diagnostic>,
@@ -74,6 +76,12 @@ fn count_sizes<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Sizes {
         }
     }
     out
+}
+
+fn add(to: &mut Sizes, sizes: &Sizes) {
+    for (s, n) in sizes {
+        *to.entry(*s).or_default() += n;
+    }
 }
 
 /// The size of most characters, the smaller one of equals; 0 without any.
@@ -245,14 +253,14 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
 
 /// The page's visible text in reading order: one item per layout block, but fewer where a wrapped
 /// line goes on in the next block, and more where a heading is set tight against other text. `bold` tells which of the page's fonts are; without it, the page is
-/// tagged and its headings are not looked for.
+/// tagged and its headings are not looked for. The second value counts the characters in wide lines.
 pub(crate) fn text_items(
     content: &PageContent,
     page: &Page,
     params: &Params,
     bold: Option<&[bool]>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<Item>, Error> {
+) -> Result<(Vec<Item>, Sizes), Error> {
     let all = (0..content.glyphs.len()).collect();
     let layouts = group(content, page, params, &[all], diagnostics)?;
     let body = main_size(&sizes(content));
@@ -273,7 +281,12 @@ pub(crate) fn text_items(
     };
     let same = |a: &SetLine, b: &SetLine| a.continues(b, bold.is_some());
     let mut items = Vec::new();
+    let mut wide = Sizes::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
+        let lines = layout.blocks.iter().flat_map(|b| &b.lines);
+        for line in lines.filter(|l| wrap::is_wide(l)) {
+            add(&mut wide, &count_sizes(shown(line, content)));
+        }
         let mut found = Vec::new();
         let blocks = layout.blocks.iter();
         let blocks = blocks.map(|b| b.lines.iter().map(set).collect()).collect();
@@ -284,7 +297,7 @@ pub(crate) fn text_items(
         }
         insert_run(&mut items, found);
     }
-    Ok(items)
+    Ok((items, wide))
 }
 
 /// The line's glyphs that have a size, without spaces.
@@ -466,13 +479,21 @@ fn position(boxes: &[Option<Rect>], item: &Rect) -> usize {
     }
 }
 
-/// The size of most characters on a set of untagged pages.
+/// The size of most characters on a set of untagged pages. Only those in wide lines count when they
+/// are at least half: the labels of charts can have more characters than the text. When they are
+/// fewer, as on slides, they can be the titles.
 pub(crate) fn body(drafts: &[Draft]) -> u32 {
-    let mut sizes = Sizes::new();
-    for (s, n) in drafts.iter().flat_map(|d| &d.sizes) {
-        *sizes.entry(*s).or_default() += n;
+    let (mut all, mut wide) = (Sizes::new(), Sizes::new());
+    for d in drafts {
+        add(&mut all, &d.sizes);
+        add(&mut wide, &d.wide);
     }
-    main_size(&sizes)
+    let count = |sizes: &Sizes| sizes.values().sum::<usize>();
+    main_size(if 2 * count(&wide) >= count(&all) {
+        &wide
+    } else {
+        &all
+    })
 }
 
 impl Draft {

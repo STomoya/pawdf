@@ -61,6 +61,12 @@ fn one_heading(before: &[SetLine], after: &[SetLine]) -> bool {
     a.style == b.style && !b.is_number() && lines <= HEADING_LINES
 }
 
+/// Whether the line is of a text, not a cell or a label.
+pub(crate) fn is_wide(line: &Line) -> bool {
+    let b = line.bbox;
+    b.x1 - b.x0 >= MIN_WIDTH * (b.y1 - b.y0)
+}
+
 /// Whether `a` was wrapped and goes on in `b`: the first word of `b` would not have fitted in the
 /// column.
 fn goes_on(a: &Line, b: &Line, around: &[&Line], content: &PageContent) -> bool {
@@ -76,7 +82,7 @@ fn goes_on(a: &Line, b: &Line, around: &[&Line], content: &PageContent) -> bool 
     let near = a.orientation == Orientation::Horizontal
         && beside(b)
         && (-0.5 * h..=LINE_GAP * h).contains(&gap)
-        && a.bbox.x1 - a.bbox.x0 >= MIN_WIDTH * h
+        && is_wide(a)
         && !has_leader(&a.text)
         // `2016.` ends a reference.
         && (b.text.trim_end().ends_with('.') || !is_page_number(&b.text));
