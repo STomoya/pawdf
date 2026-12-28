@@ -72,9 +72,9 @@ impl From<pawdf_layout::Error> for Error {
     }
 }
 
-/// Exports every page. On untagged pages, text repeated at the top or bottom of the pages and
-/// page numbers go to [`PageExport::removed`], and the levels of headings come from the section
-/// numbers, or without those the sizes, used across the document. Recoveries made reading the structure tree are reported on the first page.
+/// Exports every page. On untagged pages, lines that repeat at the same place at the top or
+/// bottom of the pages and page numbers go to [`PageExport::removed`], large text stays, and the
+/// levels of headings come from the section numbers, or without those the sizes, used across the document. Recoveries made reading the structure tree are reported on the first page.
 pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Error> {
     options.params.validate()?;
     let tree = Tree::new(doc.structure_tree());

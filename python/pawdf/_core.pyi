@@ -1082,9 +1082,9 @@ def export_html(
     Each page is a fragment with one block element per line: ``<h1>`` to ``<h6>``, ``<p>``, ``<ul>``,
     ``<ol>``, ``<table>`` and ``<img>``.
 
-    On untagged pages, text repeated at the top or bottom of at least three pages and half of them
-    is left out, as are page numbers, and the levels of headings come from the whole
-    document. Releases the GIL while reading and analyzing.
+    On untagged pages, lines that repeat at the same place at the top or bottom of at least three
+    pages and half of them are left out, as are page numbers. Large text stays. The levels of
+    headings come from the whole document. Releases the GIL while reading and analyzing.
 
     Args:
         doc: The document.
@@ -1149,9 +1149,9 @@ def export_markdown(
     Each page is GitHub-flavored Markdown. A table with spans, or with header cells below its first
     row, is written as HTML.
 
-    On untagged pages, text repeated at the top or bottom of at least three pages and half of them
-    is left out, as are page numbers, and the levels of headings come from the whole
-    document. Releases the GIL while reading and analyzing.
+    On untagged pages, lines that repeat at the same place at the top or bottom of at least three
+    pages and half of them are left out, as are page numbers. Large text stays. The levels of
+    headings come from the whole document. Releases the GIL while reading and analyzing.
 
     Args:
         doc: The document.
