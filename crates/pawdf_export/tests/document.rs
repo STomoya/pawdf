@@ -735,3 +735,43 @@ fn long_note_does_not_set_the_body_size() {
         at(&[(1, "Notice to members")])
     );
 }
+
+#[test]
+fn title_on_every_slide_is_not_the_body_size() {
+    // The titles and the wide bullets have more than half of the characters, the bullets' size 65%.
+    let wide = [
+        "Revenue went up by five percent",
+        "Most of them liked the new site",
+        "Two new offices open in spring",
+        "Please send them before Friday",
+    ];
+    let title = "Results of the quarter in short";
+    let slide = |first: &&str| {
+        [
+            t(28, 50, 730, title),
+            t(18, 70, 640, first),
+            t(18, 70, 580, "Costs stable"),
+            t(18, 70, 520, "Two new sites"),
+            t(18, 70, 460, "Hiring slows"),
+        ]
+        .concat()
+    };
+    let slides: Vec<String> = wide.iter().map(slide).collect();
+    assert_eq!(levels(&pages(&slides)), at(&[(1, title); 4]));
+}
+
+#[test]
+fn note_does_not_outvote_short_fields() {
+    let field = |i: u32| {
+        let y = 680 - 30 * i;
+        t(10, 50, y, "Item number") + &t(10, 400, y, "12.50")
+    };
+    let c = [
+        t(20, 50, 740, "Invoice"),
+        (0..9).map(field).collect(),
+        t(10, 50, 380, "Thank you for ordering from our shop again"),
+        t(10, 50, 340, "We hope to see you back in the new year"),
+        wide_lines(8, 120, 2),
+    ];
+    assert_eq!(levels(&pages(&[c.concat()])), at(&[(1, "Invoice")]));
+}

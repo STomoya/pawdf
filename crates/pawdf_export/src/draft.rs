@@ -31,7 +31,7 @@ pub(crate) struct Draft {
     pub sizes: Sizes,
     /// Those of them in wide lines.
     pub wide: Sizes,
-    /// How many of those characters are bold.
+    /// How many characters of `sizes` are bold.
     pub bold: usize,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -479,9 +479,9 @@ fn position(boxes: &[Option<Rect>], item: &Rect) -> usize {
     }
 }
 
-/// The size of most characters on a set of untagged pages. Only those in wide lines count when they
-/// are at least half: the labels of charts can have more characters than the text. When they are
-/// fewer, as on slides, they can be the titles.
+/// The size of the text on a set of untagged pages: the one that at least half of the characters
+/// have. Without one, only wide lines count, as the labels of charts can have more characters than
+/// the text. When those are less than half, as on slides, they can be the titles, and all count.
 pub(crate) fn body(drafts: &[Draft]) -> u32 {
     let (mut all, mut wide) = (Sizes::new(), Sizes::new());
     for d in drafts {
@@ -489,11 +489,13 @@ pub(crate) fn body(drafts: &[Draft]) -> u32 {
         add(&mut wide, &d.wide);
     }
     let count = |sizes: &Sizes| sizes.values().sum::<usize>();
-    main_size(if 2 * count(&wide) >= count(&all) {
-        &wide
+    let (total, main) = (count(&all), main_size(&all));
+    let clear = all.get(&main).is_some_and(|n| 2 * n >= total);
+    if !clear && 2 * count(&wide) >= total {
+        main_size(&wide)
     } else {
-        &all
-    })
+        main
+    }
 }
 
 impl Draft {

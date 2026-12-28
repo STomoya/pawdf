@@ -149,7 +149,7 @@ type Look = (u32, bool);
 /// The text that headings stand out from.
 #[derive(Clone, Copy)]
 struct Body {
-    /// The size of most characters.
+    /// See [`body`].
     size: u32,
     /// Whether bold sets text apart: most characters are not.
     bold: bool,
