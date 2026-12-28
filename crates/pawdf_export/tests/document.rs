@@ -670,3 +670,108 @@ fn running_lines_of_wide_pages_among_tall_ones_are_removed() {
         assert_eq!(page.nodes, [p("body")]);
     }
 }
+
+/// `count` lines of the whole width, going down from `y`.
+fn wide_lines(size: u32, y: u32, count: u32) -> String {
+    let line = "This line of text runs along most of the width of the page it is on";
+    (0..count)
+        .map(|i| t(size, 50, y - (size + 2) * i, line))
+        .collect()
+}
+
+#[test]
+fn labels_do_not_set_the_body_size() {
+    // The wide lines have 3 × 52 characters in 10 pt and 2 × 52 in 8 pt, the title 5, each label 4.
+    let with = |labels: u32| {
+        let label = |i| t(6, 50 + 60 * (i % 9), 500 - 30 * (i / 9), "12.5");
+        let c = [
+            t(18, 50, 740, "Chart"),
+            wide_lines(10, 700, 3),
+            wide_lines(8, 600, 2),
+            (0..labels).map(label).collect(),
+        ];
+        levels(&pages(&[c.concat()]))
+    };
+    assert_eq!(with(63), at(&[(1, "Chart")]));
+    // Wide lines have less than half of the characters.
+    assert_eq!(with(64).len(), 3);
+}
+
+#[test]
+fn deck_with_short_bullets_keeps_its_titles() {
+    let titles = [
+        "Quarterly results of the year",
+        "What our customers told us",
+        "Plans for the coming months",
+        "Questions and next meeting",
+    ];
+    let slide = |title: &&str| {
+        let text = |i: u32| ["Sales up", "Costs stable"][i as usize % 2];
+        let bullet = |i| t(16, 70, 600 - 60 * i, text(i));
+        [t(28, 50, 700, title), (0..4).map(bullet).collect()].concat()
+    };
+    let want: Vec<_> = titles.iter().map(|s| (1, *s)).collect();
+    let slides: Vec<String> = titles.iter().map(slide).collect();
+    assert_eq!(levels(&pages(&slides)), at(&want));
+}
+
+#[test]
+fn long_note_does_not_set_the_body_size() {
+    let paragraph = |i: u32| {
+        let y = 690 - 50 * i;
+        [
+            t(11, 50, y, "A short paragraph of ordinary text that"),
+            t(11, 50, y - 13, "goes on for a second line here."),
+        ]
+        .concat()
+    };
+    let c = [
+        t(18, 50, 740, "Notice to members"),
+        (0..8).map(paragraph).collect(),
+        wide_lines(7, 200, 5),
+    ];
+    assert_eq!(
+        levels(&pages(&[c.concat()])),
+        at(&[(1, "Notice to members")])
+    );
+}
+
+#[test]
+fn title_on_every_slide_is_not_the_body_size() {
+    // The titles and the wide bullets have more than half of the characters, the bullets' size 65%.
+    let wide = [
+        "Revenue went up by five percent",
+        "Most of them liked the new site",
+        "Two new offices open in spring",
+        "Please send them before Friday",
+    ];
+    let title = "Results of the quarter in short";
+    let slide = |first: &&str| {
+        [
+            t(28, 50, 730, title),
+            t(18, 70, 640, first),
+            t(18, 70, 580, "Costs stable"),
+            t(18, 70, 520, "Two new sites"),
+            t(18, 70, 460, "Hiring slows"),
+        ]
+        .concat()
+    };
+    let slides: Vec<String> = wide.iter().map(slide).collect();
+    assert_eq!(levels(&pages(&slides)), at(&[(1, title); 4]));
+}
+
+#[test]
+fn note_does_not_outvote_short_fields() {
+    let field = |i: u32| {
+        let y = 680 - 30 * i;
+        t(10, 50, y, "Item number") + &t(10, 400, y, "12.50")
+    };
+    let c = [
+        t(20, 50, 740, "Invoice"),
+        (0..9).map(field).collect(),
+        t(10, 50, 380, "Thank you for ordering from our shop again"),
+        t(10, 50, 340, "We hope to see you back in the new year"),
+        wide_lines(8, 120, 2),
+    ];
+    assert_eq!(levels(&pages(&[c.concat()])), at(&[(1, "Invoice")]));
+}
