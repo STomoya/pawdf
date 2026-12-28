@@ -452,3 +452,145 @@ fn one_page_trusts_its_only_section_number() {
     let want = [(2, "3.1 Alpha"), (3, "Notes")];
     assert_eq!(levels(&headed(&[&lines])), at(&want));
 }
+
+/// The document with these lines added to each page, and what is left of each page's own body.
+fn with_body(lines: &[Vec<String>]) -> Vec<PageExport> {
+    let page = |(i, l): (usize, &Vec<String>)| {
+        [l.concat(), t(10, 50, 400, &format!("body of page {i}"))].concat()
+    };
+    export(&pages(
+        &lines.iter().enumerate().map(page).collect::<Vec<_>>(),
+    ))
+}
+
+fn assert_only_body(out: &[PageExport]) {
+    for (i, page) in out.iter().enumerate() {
+        assert_eq!(page.nodes, [p(&format!("body of page {i}"))]);
+    }
+}
+
+#[test]
+fn footers_further_in_are_removed() {
+    let footer = |n: usize| {
+        vec![
+            t(10, 50, 95, &format!("Report {n}")),
+            t(10, 300, 95, &n.to_string()),
+        ]
+    };
+    let out = with_body(&(1..5).map(footer).collect::<Vec<_>>());
+    assert_only_body(&out);
+    assert_eq!(out[2].removed, ["Report 3", "3"]);
+    for page in with_body(&(1..3).map(footer).collect::<Vec<_>>()) {
+        assert_eq!((page.nodes.len(), page.removed.len()), (3, 0));
+    }
+}
+
+const SECTIONS: [&str; 4] = ["Scope", "Terms", "Syntax", "Fonts"];
+
+#[test]
+fn headers_that_change_by_section_are_removed() {
+    // The first page of a section has none.
+    let header = |i: usize| match i % 4 {
+        0 => vec![],
+        _ => vec![tb(
+            10,
+            50,
+            770,
+            &format!("{} Section {}", i / 4 + 1, SECTIONS[i / 4]),
+        )],
+    };
+    let out = with_body(&(0..12).map(header).collect::<Vec<_>>());
+    assert_only_body(&out);
+    assert_eq!(out[5].removed, ["2 Section Terms"]);
+}
+
+#[test]
+fn footers_differ_a_little_in_height() {
+    let footer = |i: usize| vec![t(10, 50, [20, 27, 27, 27][i % 4], SECTIONS[i / 4])];
+    assert_only_body(&with_body(&(0..12).map(footer).collect::<Vec<_>>()));
+}
+
+#[test]
+fn header_of_a_single_page_is_kept() {
+    let header = |i: usize| {
+        vec![t(
+            10,
+            50,
+            770,
+            if matches!(i, 0 | 11) {
+                "Notes"
+            } else {
+                "Scope"
+            },
+        )]
+    };
+    let out = with_body(&(0..12).map(header).collect::<Vec<_>>());
+    assert_eq!(out[0].nodes, [p("Notes"), p("body of page 0")]);
+    assert_eq!(out[5].nodes, [p("body of page 5")]);
+    assert_eq!(out[11].nodes, [p("Notes"), p("body of page 11")]);
+}
+
+#[test]
+fn table_headings_at_different_heights_are_kept() {
+    let heading = |i: usize| vec![t(10, 50, 770 - 20 * (i as u32 / 3), SECTIONS[i / 3])];
+    for page in with_body(&(0..12).map(heading).collect::<Vec<_>>()) {
+        assert_eq!((page.nodes.len(), page.removed.len()), (2, 0));
+    }
+}
+
+#[test]
+fn large_titles_of_short_decks_are_kept() {
+    for titles in [
+        &["Alpha"; 3][..],
+        &["Alpha", "Alpha", "Beta", "Beta"],
+        &["Alpha", "Alpha", "Beta", "Beta", "Gamma", "Gamma"],
+    ] {
+        let slide = |(i, s): (usize, &&str)| [t(24, 50, 740, s), t(10, 50, 20, &i.to_string())];
+        let slides: Vec<_> = titles.iter().enumerate().map(slide).collect();
+        let doc = headed(&slides.iter().map(|s| &s[..]).collect::<Vec<_>>());
+        let want: Vec<_> = titles.iter().map(|s| (1, *s)).collect();
+        assert_eq!(levels(&doc), at(&want));
+        for (i, page) in export(&doc).iter().enumerate() {
+            assert_eq!(page.removed, [i.to_string()]);
+        }
+    }
+}
+
+#[test]
+fn header_on_scattered_untagged_pages_is_removed() {
+    const UNTAGGED: [usize; 4] = [0, 4, 8, 11];
+    let header = t(10, 50, 770, "Annual Report");
+    let body = t(10, 50, 400, "body");
+    let content = |i| match UNTAGGED.contains(&i) {
+        true => [header.clone(), body.clone()].concat(),
+        false => m(0, &body),
+    };
+    let contents: Vec<String> = (0..12).map(content).collect();
+    let contents: Vec<&str> = contents.iter().map(String::as_str).collect();
+    let kids = (0..12).filter(|i| !UNTAGGED.contains(i));
+    let kids = kids.map(|i| El("P", "", vec![Mc(i, 0)])).collect();
+    for page in export(&common::tagged(&contents, kids)) {
+        assert_eq!(page.nodes, [p("body")]);
+    }
+}
+
+#[test]
+fn lines_that_are_no_running_lines_are_kept() {
+    let on = |found: &[usize], y: &dyn Fn(usize) -> u32, s: &str| {
+        let lines = |i| match found.contains(&i) {
+            true => vec![t(10, 50, y(i), s)],
+            false => vec![],
+        };
+        let out = with_body(&(0..12).map(lines).collect::<Vec<_>>());
+        for (i, page) in out.iter().enumerate() {
+            let kept = usize::from(found.contains(&i));
+            assert_eq!((page.nodes.len(), page.removed.len()), (1 + kept, 0), "{s}");
+        }
+    };
+    let all: Vec<usize> = (0..12).collect();
+    on(&[3, 4, 5], &|_| 700, "Multiply by");
+    on(&[7], &|_| 770, "Preface");
+    on(&all, &|i| 770 - 20 * (i as u32 % 4), "Moving");
+    on(&all, &|_| 600, "Further in");
+    on(&[5], &|_| 700, "42");
+}
