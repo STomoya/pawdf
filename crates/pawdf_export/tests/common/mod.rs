@@ -16,11 +16,26 @@ pub fn page_num(i: usize) -> usize {
 /// `/F2`, its bold, a 64 × 64 image `/Im1` and an 8 × 8 one `/Im2`. `catalog` is added to the catalog; `extra` holds
 /// objects from 100.
 pub fn doc(pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
-    rotated(0, pages, catalog, extra)
+    build(0, |_| (600, 800), pages, catalog, extra)
+}
+
+/// As [`doc`], with the width and height of each page.
+pub fn sized(size: impl Fn(usize) -> (u32, u32), pages: &[&str]) -> Document {
+    build(0, size, pages, "", &[])
 }
 
 /// As [`doc`], with pages shown turned by `rotate` degrees.
 pub fn rotated(rotate: u32, pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
+    build(rotate, |_| (600, 800), pages, catalog, extra)
+}
+
+fn build(
+    rotate: u32,
+    size: impl Fn(usize) -> (u32, u32),
+    pages: &[&str],
+    catalog: &str,
+    extra: &[(u32, String)],
+) -> Document {
     let image = |side: usize| {
         let dict = format!(
             "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace /DeviceGray /BitsPerComponent 8"
@@ -56,10 +71,11 @@ pub fn rotated(rotate: u32, pages: &[&str], catalog: &str, extra: &[(u32, String
     ];
     for (i, content) in pages.iter().enumerate() {
         let n = page_num(i);
+        let (width, height) = size(i);
         objects.push((
             n as u32,
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {} 0 R /Resources \
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents {} 0 R /Resources \
                  << /Font << /F1 3 0 R /F2 6 0 R >> /XObject << /Im1 4 0 R /Im2 5 0 R >> >> >>",
                 n + 1
             )

@@ -9,8 +9,8 @@ use crate::text::is_page_number;
 
 /// How much of the page height, at the top and at the bottom, can hold those that repeat.
 const PLACE_BAND: f64 = 0.15;
-/// How far apart two lines at the same place are, as a share of the page height: less than a line.
-const PLACE: f64 = 0.01;
+/// How far apart two lines at the same place are, in points: less than a line.
+const PLACE: f64 = 8.;
 /// How much of it can hold page numbers that do not repeat, and bold headers. Numbers further in
 /// can be of a table.
 const BAND: f64 = 0.1;
@@ -18,6 +18,8 @@ const BAND: f64 = 0.1;
 const MIN_PAGES: usize = 3;
 /// How far apart pages with the same line are, when left and right pages have their own.
 const NEXT_PAGE: usize = 2;
+/// More lines than this with one text at one place are of no header: they are not looked at.
+const SAME_LINES: usize = 64;
 
 /// Takes them out of the drafts, returning the text taken from each page.
 pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
@@ -113,79 +115,117 @@ fn bold_header(item: &Item, page: usize, height: f64, body: u32) -> Vec<Header> 
     numbered.chain([(top, text.clone(), None)]).collect()
 }
 
+/// A text at the top or bottom of an untagged page.
+struct Line {
+    /// Of the document.
+    index: usize,
+    /// Among the untagged pages.
+    page: usize,
+    top: bool,
+    /// Where it ends, in points from the top or bottom edge, whichever is near: pages can differ in
+    /// height.
+    y: f64,
+    /// With every number replaced, so that `Page 3` and `Page 12` are the same.
+    text: String,
+    numbers: Vec<String>,
+}
+
 /// For every item of the untagged pages, whether it is where lines repeat from page to page. The
 /// lines there can differ, as headers that name the section do.
 fn repeated(drafts: &[Draft]) -> Vec<bool> {
-    let untagged = drafts.iter().filter(|d| !d.tagged).enumerate();
+    let untagged = drafts.iter().enumerate().filter(|(_, d)| !d.tagged);
     // Rounded down, so that left and right headers both repeat on an odd number of pages.
     let least = MIN_PAGES.max(untagged.clone().count() / 2);
     let mut lines = Vec::new();
-    let mut found: HashMap<String, HashMap<usize, Vec<f64>>> = HashMap::new();
-    for (page, d) in untagged {
-        for i in &d.items {
-            let line = line(i, d.height);
-            if let Some((text, y)) = &line {
-                let pages = found.entry(text.clone()).or_default();
-                pages.entry(page).or_default().push(*y);
-            }
-            lines.push((page, line));
-        }
+    for (page, (index, d)) in untagged.enumerate() {
+        lines.extend(d.items.iter().map(|i| line(i, d.height, index, page)));
     }
-    for ys in found.values_mut().flat_map(HashMap::values_mut) {
-        ys.sort_by(f64::total_cmp);
+    let mut found: HashMap<(bool, &str), HashMap<usize, Vec<&Line>>> = HashMap::new();
+    for l in lines.iter().flatten() {
+        let pages = found.entry((l.top, &l.text)).or_default();
+        pages.entry(l.page).or_default().push(l);
     }
-    let mut places: Vec<(f64, usize, usize)> = Vec::new();
-    for (i, (page, line)) in lines.iter().enumerate() {
-        if let Some((text, y)) = line
-            && let Some(pages) = found.get(text)
-            && is_near(pages, *page, *y)
-        {
-            places.push((*y, *page, i));
-        }
+    for same in found.values_mut().flat_map(HashMap::values_mut) {
+        same.sort_by(|a, b| a.y.total_cmp(&b.y));
     }
-    places.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = vec![false; lines.len()];
-    let (mut start, mut end) = (0, 0);
-    let mut pages: HashMap<usize, usize> = HashMap::new();
-    for (y, _, i) in &places {
-        while let Some((_, page, _)) = places.get(end).filter(|l| l.0 <= y + PLACE) {
-            *pages.entry(*page).or_default() += 1;
-            end += 1;
-        }
-        while let Some((_, page, _)) = places.get(start).filter(|l| l.0 < y - PLACE) {
-            if let Some(n) = pages.get_mut(page) {
-                *n -= 1;
-                if *n == 0 {
-                    pages.remove(page);
-                }
+    for top in [true, false] {
+        let mut places: Vec<(&Line, usize)> = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            if let Some(l) = l.as_ref().filter(|l| l.top == top)
+                && let Some(pages) = found.get(&(top, l.text.as_str()))
+                && is_near(pages, l)
+            {
+                places.push((l, i));
             }
-            start += 1;
         }
-        out[*i] = pages.len() >= least;
+        places.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+        let (mut start, mut end) = (0, 0);
+        let mut pages: HashMap<usize, usize> = HashMap::new();
+        for (l, i) in &places {
+            while let Some((other, _)) = places.get(end).filter(|o| o.0.y <= l.y + PLACE) {
+                *pages.entry(other.page).or_default() += 1;
+                end += 1;
+            }
+            while let Some((other, _)) = places.get(start).filter(|o| o.0.y < l.y - PLACE) {
+                if let Some(n) = pages.get_mut(&other.page) {
+                    *n -= 1;
+                    if *n == 0 {
+                        pages.remove(&other.page);
+                    }
+                }
+                start += 1;
+            }
+            out[*i] = pages.len() >= least;
+        }
     }
     out
 }
 
-/// Whether a text, found at these sorted heights of these pages, is at height `y` of a page near
-/// this one.
-fn is_near(found: &HashMap<usize, Vec<f64>>, page: usize, y: f64) -> bool {
-    (page.saturating_sub(NEXT_PAGE)..=page + NEXT_PAGE)
-        .filter(|other| *other != page)
-        .filter_map(|other| found.get(&other))
-        .any(|ys| {
-            let first = ys.partition_point(|other| *other < y - PLACE);
-            ys.get(first).is_some_and(|other| *other <= y + PLACE)
+/// Whether a page near this one has the line at the same place. `found` has the lines of each page
+/// with its text, sorted by height.
+fn is_near(found: &HashMap<usize, Vec<&Line>>, line: &Line) -> bool {
+    (line.page.saturating_sub(NEXT_PAGE)..=line.page + NEXT_PAGE)
+        .filter(|page| *page != line.page)
+        .filter_map(|page| found.get(&page))
+        .any(|same| {
+            let first = same.partition_point(|l| l.y < line.y - PLACE);
+            let here = same.iter().skip(first).take(SAME_LINES);
+            here.take_while(|l| l.y <= line.y + PLACE)
+                .any(|l| have_same_numbers(l, line))
         })
 }
 
-/// A text at the top or bottom of the page with every number replaced, so that `Page 3` and
-/// `Page 12` are the same, and where it ends as a share of the page height.
-fn line(item: &Item, height: f64) -> Option<(String, f64)> {
+/// Whether each number is the same in both, or counts with the pages: those of a table or an
+/// invoice are its content.
+fn have_same_numbers(a: &Line, b: &Line) -> bool {
+    let counts = |x: &str, y: &str| {
+        let (Ok(x), Ok(y)) = (x.parse::<i64>(), y.parse::<i64>()) else {
+            return false;
+        };
+        y - x == b.index as i64 - a.index as i64
+    };
+    a.numbers.len() == b.numbers.len()
+        && a.numbers
+            .iter()
+            .zip(&b.numbers)
+            .all(|(x, y)| x == y || counts(x, y))
+}
+
+fn line(item: &Item, height: f64, index: usize, page: usize) -> Option<Line> {
     let Kind::Text { text, .. } = &item.kind else {
         return None;
     };
-    edge(item, height, PLACE_BAND)?;
-    Some((without_numbers(text), item.bbox?.y1 / height))
+    let top = edge(item, height, PLACE_BAND)?;
+    let y = item.bbox?.y1;
+    Some(Line {
+        index,
+        page,
+        top,
+        y: if top { y } else { height - y },
+        text: without_numbers(text),
+        numbers: numbers(text),
+    })
 }
 
 /// Whether the item is in this share of the page at its top; `None` when it is not at the bottom
@@ -208,10 +248,29 @@ fn without_numbers(text: &str) -> String {
     out
 }
 
+/// The numbers of a text, with full-width digits as ASCII.
+fn numbers(text: &str) -> Vec<String> {
+    let ascii = |c: char| match c {
+        '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+        _ => c,
+    };
+    text.split(|c: char| !c.is_numeric())
+        .filter(|n| !n.is_empty())
+        .map(|n| n.chars().map(ascii).collect())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pawdf_reader::Rect;
+
+    #[test]
+    fn numbers_of_a_text() {
+        assert_eq!(numbers("§7.12, page 003"), ["7", "12", "003"]);
+        assert_eq!(numbers("第１２頁"), ["12"]);
+        assert_eq!(numbers("no. #"), [""; 0]);
+    }
 
     #[test]
     fn page_without_a_height_has_no_edge() {

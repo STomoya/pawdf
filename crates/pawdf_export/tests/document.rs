@@ -559,10 +559,10 @@ fn large_titles_of_short_decks_are_kept() {
 #[test]
 fn header_on_scattered_untagged_pages_is_removed() {
     const UNTAGGED: [usize; 4] = [0, 4, 8, 11];
-    let header = t(10, 50, 770, "Annual Report");
+    let header = |i| t(10, 50, 770, &format!("Annual Report, page {i}"));
     let body = t(10, 50, 400, "body");
     let content = |i| match UNTAGGED.contains(&i) {
-        true => [header.clone(), body.clone()].concat(),
+        true => [header(i), body.clone()].concat(),
         false => m(0, &body),
     };
     let contents: Vec<String> = (0..12).map(content).collect();
@@ -622,6 +622,51 @@ fn running_lines_of_turned_pages_are_removed() {
     let contents: Vec<String> = (0..12).map(page).collect();
     let contents: Vec<&str> = contents.iter().map(String::as_str).collect();
     for page in export(&common::rotated(90, &contents, "", &[])) {
+        assert_eq!(page.nodes, [p("body")]);
+    }
+}
+
+#[test]
+fn numbers_that_do_not_count_with_the_pages_are_kept() {
+    let invoice = |i: u32| {
+        vec![
+            t(10, 50, 700, &format!("Invoice {}", 4711 + 37 * i)),
+            t(10, 400, 100, &format!("Total {}.50", 100 + 13 * i)),
+        ]
+    };
+    for page in with_body(&(0..3).map(invoice).collect::<Vec<_>>()) {
+        assert_eq!((page.nodes.len(), page.removed.len()), (3, 0));
+    }
+}
+
+#[test]
+fn numbers_that_count_with_the_pages_are_removed() {
+    // Of the pages in between, one has no footer.
+    let footer = |i: usize| match i {
+        2 => vec![],
+        _ => vec![t(10, 50, 95, &format!("2024 edition, page {} of 6", i + 1))],
+    };
+    let out = with_body(&(0..6).map(footer).collect::<Vec<_>>());
+    assert_only_body(&out);
+    assert_eq!(out[3].removed, ["2024 edition, page 4 of 6"]);
+}
+
+#[test]
+fn running_lines_of_wide_pages_among_tall_ones_are_removed() {
+    let is_wide = |i: usize| (4..7).contains(&i);
+    let page = |i: usize| {
+        let top = if is_wide(i) { 600 } else { 800 };
+        [
+            t(10, 50, top - 40, "Annual Report"),
+            t(10, 50, 300, "body"),
+            t(10, 50, 40, "Draft"),
+        ]
+        .concat()
+    };
+    let contents: Vec<String> = (0..10).map(page).collect();
+    let contents: Vec<&str> = contents.iter().map(String::as_str).collect();
+    let size = |i| if is_wide(i) { (800, 600) } else { (600, 800) };
+    for page in export(&common::sized(size, &contents)) {
         assert_eq!(page.nodes, [p("body")]);
     }
 }
