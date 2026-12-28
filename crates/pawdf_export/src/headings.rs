@@ -166,8 +166,8 @@ pub(crate) struct Headings {
     body: Body,
     /// Whether section numbers give the levels.
     numbered: bool,
-    /// The level of each look: from the section numbers of headings set like it, or without those,
-    /// its rank.
+    /// The level of a look: the depth that most section numbers of headings set like it have, or
+    /// in a document without those, its rank. One without an entry is below the larger ones.
     levels: BTreeMap<Look, usize>,
 }
 
@@ -198,21 +198,26 @@ impl Headings {
             return new;
         }
         new.numbered = true;
-        let mut depths: BTreeMap<Look, BTreeMap<usize, usize>> = BTreeMap::new();
+        // Of each look, how many headings there are, and how many have a number of each depth.
+        let mut looks: BTreeMap<Look, (usize, BTreeMap<usize, usize>)> = BTreeMap::new();
         for (number, look) in headings {
+            let (all, depths) = looks.entry(look).or_default();
+            *all += 1;
             if let Some(number) = number {
-                *depths
-                    .entry(look)
-                    .or_default()
-                    .entry(number.len())
-                    .or_default() += 1;
+                *depths.entry(number.len()).or_default() += 1;
             }
         }
-        let common = depths.iter().filter_map(|(look, depths)| {
+        let mut deepest = 0;
+        for (look, (all, depths)) in looks.iter().rev() {
             let most = depths.iter().max_by_key(|(d, n)| (**n, Reverse(**d)));
-            most.map(|(depth, _)| (*look, *depth))
-        });
-        new.levels = common.collect();
+            let Some((depth, _)) = most else { continue };
+            // A few stray numbers, as on a contents page, would put the look above a larger one.
+            let stray = 2 * depths.values().sum::<usize>() < *all;
+            if *depth >= deepest || !stray {
+                deepest = deepest.max(*depth);
+                new.levels.insert(*look, *depth);
+            }
+        }
         new
     }
 

@@ -8,7 +8,8 @@ tables are told by their ruling lines, and lists stay plain text. A list label s
 unless the list's own number or bullet stands for it.
 
 On those other pages a heading is large text, or a bold line on its own. Its level comes from its
-section number (``3.2.1`` is level 3); without one, from the numbered headings that look like it. In
+section number (``3.2.1`` is level 3); without one, from the numbered headings that look like it, or
+if there are none or only a few stray ones, it is below that of larger headings. In
 a document whose headings are not numbered by section, it comes from the size. Bold is told by the
 font's name, so a font whose name does not say it is missed. A list step that is all bold also counts
 as a heading.
