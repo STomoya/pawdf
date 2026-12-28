@@ -11,6 +11,7 @@ mod tagged;
 mod text;
 mod tree;
 mod untagged;
+mod wrap;
 
 use std::fmt;
 

@@ -12,6 +12,7 @@ use crate::Error;
 use crate::headings::{self, Headings, SetLine, Style};
 use crate::text::join_lines;
 use crate::tree::{Node, PageExport};
+use crate::wrap;
 
 /// An image with fewer samples than this on a side is decoration.
 const IMAGE_SAMPLES: u32 = 16;
@@ -242,8 +243,8 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
     }
 }
 
-/// The page's visible text in reading order: one item per layout block, or more where a heading is
-/// set tight against other text. `bold` tells which of the page's fonts are; without it, the page is
+/// The page's visible text in reading order: one item per layout block, but fewer where a wrapped
+/// line goes on in the next block, and more where a heading is set tight against other text. `bold` tells which of the page's fonts are; without it, the page is
 /// tagged and its headings are not looked for.
 pub(crate) fn text_items(
     content: &PageContent,
@@ -274,8 +275,9 @@ pub(crate) fn text_items(
     let mut items = Vec::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
         let mut found = Vec::new();
-        for block in &layout.blocks {
-            let mut lines: Vec<SetLine> = block.lines.iter().map(set).collect();
+        let blocks = layout.blocks.iter();
+        let blocks = blocks.map(|b| b.lines.iter().map(set).collect()).collect();
+        for mut lines in wrap::join(blocks, content, bold.is_some()) {
             headings::keep_sentences(&mut lines);
             let parts = lines.chunk_by(same);
             found.extend(parts.filter_map(|p| text_item(p, content, page, fonts, i > 0)));

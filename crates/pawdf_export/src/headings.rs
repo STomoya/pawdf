@@ -10,7 +10,7 @@ use crate::draft::{Draft, Item, Kind, body, union};
 use crate::text::{is_roman, join_lines};
 
 /// A block with more lines than this is never a heading.
-const HEADING_LINES: usize = 3;
+pub(crate) const HEADING_LINES: usize = 3;
 /// How much larger than the body text a heading is, unless it is bold.
 const HEADING_SCALE: f64 = 1.2;
 /// The least size of a bold heading, as a share of the body text's. Sizes are rounded.
@@ -88,7 +88,7 @@ impl SetLine<'_> {
         matches!(self.style, Style::Bold(_))
     }
 
-    fn is_number(&self) -> bool {
+    pub(crate) fn is_number(&self) -> bool {
         number_depth(self.line.text.trim()).is_some()
     }
 }
@@ -305,7 +305,7 @@ fn is_caption(text: &str) -> bool {
     })
 }
 
-fn has_leader(text: &str) -> bool {
+pub(crate) fn has_leader(text: &str) -> bool {
     let mut run = 0;
     for c in text.chars().filter(|c| !c.is_whitespace()) {
         run = match c {
