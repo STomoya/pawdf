@@ -5,7 +5,7 @@ use pawdf_layout::{Line, Orientation};
 use pawdf_reader::PageContent;
 
 use crate::headings::{HEADING_LINES, SetLine, Style, has_leader};
-use crate::text::is_cjk;
+use crate::text::{is_cjk, is_page_number};
 
 /// The largest gap between lines of one text, in line heights: no blank line fits.
 const LINE_GAP: f64 = 1.;
@@ -52,7 +52,8 @@ fn one_heading(before: &[SetLine], after: &[SetLine]) -> bool {
         return false;
     };
     if a.style == Style::Plain {
-        return true;
+        // The number of a heading that is beside it, in a block of its own.
+        return !(b.bold && b.is_number());
     }
     let alike = |l: &&SetLine| l.style == a.style;
     let lines =
@@ -77,8 +78,8 @@ fn goes_on(a: &Line, b: &Line, around: &[&Line], content: &PageContent) -> bool 
         && (-0.5 * h..=LINE_GAP * h).contains(&gap)
         && a.bbox.x1 - a.bbox.x0 >= MIN_WIDTH * h
         && !has_leader(&a.text)
-        // A page number.
-        && !b.text.trim().chars().all(|c| c.is_ascii_digit());
+        // `2016.` ends a reference.
+        && (b.text.trim_end().ends_with('.') || !is_page_number(&b.text));
     if !near {
         return false;
     }

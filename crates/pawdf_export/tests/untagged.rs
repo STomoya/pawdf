@@ -896,8 +896,16 @@ fn full_heading_does_not_take_the_next_one() {
 
 #[test]
 fn page_number_does_not_join_a_full_line() {
-    let out = export(&[t(10, 50, 60, FULL), t(10, 160, 42, "13")].concat());
-    assert_eq!(out.nodes, [p(FULL), p("13")]);
+    for number in ["13", "Page 12", "- 12 -", "12 / 40"] {
+        let out = export(&[t(10, 50, 60, FULL), t(10, 160, 42, number)].concat());
+        assert_eq!(out.nodes, [p(FULL), p(number)]);
+    }
+}
+
+#[test]
+fn year_that_ends_a_reference_joins() {
+    let out = export(&[t(10, 50, 700, FULL), t(10, 80, 688, "2016.")].concat());
+    assert_eq!(out.nodes, [p(&format!("{FULL} 2016."))]);
 }
 
 #[test]
@@ -907,4 +915,38 @@ fn turned_lines_join_as_read() {
     assert_eq!(export(&c).nodes, want);
     let out = common::export(&common::rotated(90, &[&c], "", &[]), 0);
     assert_eq!(out.nodes, want);
+}
+
+#[test]
+fn full_line_does_not_take_the_number_of_a_heading() {
+    for number in ["3.1", "A.1", "3."] {
+        let c = [
+            t(10, 50, 700, FULL),
+            tb(10, 50, 682, number),
+            tb(10, 90, 682, "Scope of it"),
+            body(50, 600, 5),
+        ];
+        let out = export(&c.concat());
+        assert_eq!(out.nodes[0], p(FULL), "{out:?}");
+        assert!(
+            matches!(&out.nodes[1], Node::Heading { text, .. } if *text == format!("{number} Scope of it")),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn left_column_joins_beside_a_right_one() {
+    let c = [
+        spaced(10, 50, 700, 12, &[FULL; 3]),
+        t(10, 70, 650, FULL),
+        t(10, 50, 638, "and ends."),
+        spaced(10, 340, 700, 12, &[FULL; 6]),
+    ];
+    let want = [
+        p(&[FULL; 3].join(" ")),
+        p(&format!("{FULL} and ends.")),
+        p(&[FULL; 6].join(" ")),
+    ];
+    assert_eq!(export(&c.concat()).nodes, want);
 }
