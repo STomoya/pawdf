@@ -108,7 +108,7 @@ macro_rules! exporters {
                 word_margin,
                 boxes_flow,
                 detect_vertical,
-                rejoin: false,
+                ..Params::default()
             };
             let doc = &doc.get().0;
             run(py, params, ($write, $start), |o| pawdf_export::document(doc, o))
@@ -135,7 +135,7 @@ macro_rules! exporters {
                 word_margin,
                 boxes_flow,
                 detect_vertical,
-                rejoin: false,
+                ..Params::default()
             };
             let page = &page.get().0;
             let export = |o: &Options| Ok(vec![pawdf_export::page(page, o)?]);

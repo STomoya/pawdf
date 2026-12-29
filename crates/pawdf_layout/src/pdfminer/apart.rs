@@ -9,13 +9,9 @@ use super::input::{Char, cmp_f64};
 use super::lines::height;
 use super::plane::{OverBudget, Work};
 
-/// How far apart two pieces are at most to touch, in text heights. pdfminer sees a space from
-/// about here on.
+/// How far apart glyphs are at most to touch, in text heights. pdfminer sees a space from about
+/// here on.
 const TOUCH: f64 = 0.1;
-
-/// The widest gap in text drawn together, in text heights. Titles can be set with wide spacing;
-/// the gap that a short word left behind is wider.
-const TOGETHER: f64 = 0.3;
 
 /// The smallest height of a piece next to text of height 1.
 const SAME_HEIGHT: f64 = 0.8;
@@ -31,10 +27,14 @@ fn larger(a: &Rect, b: &Rect) -> f64 {
     height(a).max(height(b))
 }
 
-/// Whether `b`, drawn right after `a`, goes on with its row, also as a mark above or below it.
+fn overlap_in_height(a: &Rect, b: &Rect) -> bool {
+    a.y0 < b.y1 && b.y0 < a.y1
+}
+
+/// Whether `b`, drawn right after `a`, is next to it on either side, or a mark above or below it.
 fn goes_on(a: &Rect, b: &Rect) -> bool {
-    let size = larger(a, b);
-    a.y0 < b.y1 && b.y0 < a.y1 && b.x0 > a.x0 - 0.5 * size && b.x0 - a.x1 <= TOGETHER * size
+    let gap = (b.x0 - a.x1).max(a.x0 - b.x1);
+    overlap_in_height(a, b) && gap <= TOUCH * larger(a, b)
 }
 
 /// Whether text on this row that starts with `b` fits right after text that ends with `a`.
@@ -89,6 +89,17 @@ pub(crate) fn rejoin<'a>(
     let mut follows = vec![false; pieces.len()];
     for j in next.iter().flatten() {
         follows[*j] = true;
+    }
+    // Pieces drawn one after the other along a row stay so where nothing else fits in between.
+    for (i, pair) in pieces.windows(2).enumerate() {
+        let [Some(a), Some(b)] = [pair[0].last(), pair[1].first()].map(|c| c.map(|c| &c.bbox))
+        else {
+            continue;
+        };
+        let along = overlap_in_height(a, b) && a.x1 < b.x0;
+        if along && next[i].is_none() && !follows[i + 1] {
+            next[i] = Some(i + 1);
+        }
     }
     // Pieces in a circle have no first one, so each of them is tried as well.
     let heads = (0..pieces.len()).filter(|i| !follows[*i]);
@@ -154,8 +165,10 @@ mod tests {
         assert_eq!(read(&inside), "it MUST be next line.");
         let start = [at(" it be ", 20., 20.), next.clone(), must(0.)];
         assert_eq!(read(&start), "MUST it be next line.");
-        let end = [at("it be ", 0., 20.), next, must(30.)];
+        let end = [at("it be ", 0., 20.), next.clone(), must(30.)];
         assert_eq!(read(&end), "it be MUSTnext line.");
+        let smaller = [at("it be ", 0., 20.), next, sized("MUST", 30., 21., 8.5)];
+        assert_eq!(read(&smaller), "it be MUSTnext line.");
     }
 
     #[test]
@@ -176,6 +189,70 @@ mod tests {
         bar[0].bbox.x1 = 15.8;
         let pieces = [at("it ", 0., 20.), at("next", 0., 0.), bar];
         assert_eq!(read(&pieces), "it |next");
+    }
+
+    #[test]
+    fn narrow_gap_is_filled_too() {
+        let mut i = at("i", 15., 20.);
+        i[0].bbox.x1 = 17.;
+        let pieces = [
+            at("of ", 0., 20.),
+            at(" and", 17., 20.),
+            at("next", 0., 0.),
+            i,
+        ];
+        assert_eq!(read(&pieces), "of i andnext");
+    }
+
+    #[test]
+    fn wide_spaces_do_not_part_what_was_drawn_together() {
+        let must_not = [at("MUST", 20., 20.), at("NOT", 45., 20.)].concat();
+        let line = [at("it ", 0., 20.), at(" be", 60., 20.), at("next", 0., 0.)];
+        let pieces = [&line[..], &[must_not]].concat();
+        assert_eq!(read(&pieces), "it MUSTNOT benext");
+        let row = [
+            at("one", 30., 20.),
+            at("two", 55., 20.),
+            at("three", 80., 20.),
+        ];
+        let pieces = [&[at("Total:", 0., 20.), at("next", 0., 0.)], &row[..]].concat();
+        assert_eq!(read(&pieces), "Total:onetwothreenext");
+        // The word touches on one side only.
+        let line = [at("it ", 0., 20.), at("be", 45., 20.), at("next", 0., 0.)];
+        let pieces = [&line[..], &[at("MUST", 15., 20.)]].concat();
+        assert_eq!(read(&pieces), "it MUSTbenext");
+    }
+
+    #[test]
+    fn piece_that_moves_does_not_take_the_next_one_along() {
+        let line = [
+            at("it be ", 0., 20.),
+            at("next", 0., 0.),
+            at("MUST", 30., 20.),
+        ];
+        for (why, after) in [
+            ("another row", at("far", 60., 0.)),
+            ("tight rows", at("low", 0., 11.)),
+        ] {
+            let want = format!(
+                "it be MUSTnext{}",
+                after.iter().map(|c| c.text).collect::<String>()
+            );
+            assert_eq!(read(&[&line[..], &[after]].concat()), want, "{why}");
+        }
+    }
+
+    #[test]
+    fn letters_drawn_from_right_to_left_keep_their_order() {
+        let mut word = ["a", "b", "c", "d"].map(|c| at(c, 0., 20.)).concat();
+        for (letter, x) in word.iter_mut().zip([40., 32., 24., 16.]) {
+            (letter.bbox.x0, letter.bbox.x1) = (x, x + 8.);
+        }
+        assert_eq!(read(std::slice::from_ref(&word)), "abcd");
+        // Also when something else on the page moves.
+        let apart = [at("a ", 0., 0.), at("next", 0., 40.), at("b", 10., 0.)];
+        let pieces = [&[word], &apart[..]].concat();
+        assert_eq!(read(&pieces), "abcda bnext");
     }
 
     #[test]
@@ -208,10 +285,6 @@ mod tests {
         let water = [at("H", 0., 20.), two, at("O", 10., 20.), at("next", 0., 0.)];
         let pieces = [&water[..], &[at("X", 5., 20.)]].concat();
         assert_eq!(read(&pieces), "H2OnextX");
-        // Letters set apart.
-        let spread = [at("a", 0., 20.), at("b", 7.5, 20.), at("next", 0., 0.)];
-        let pieces = [&spread[..], &[at("X", 5., 20.)]].concat();
-        assert_eq!(read(&pieces), "abnextX");
     }
 
     #[test]
