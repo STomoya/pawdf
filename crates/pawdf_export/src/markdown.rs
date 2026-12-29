@@ -16,9 +16,9 @@ pub fn markdown(nodes: &[Node]) -> String {
 /// Writes the first half of a paragraph, [`PageExport::continues`](crate::PageExport::continues),
 /// to put before the Markdown that starts with the rest of it.
 pub fn markdown_start(text: &str) -> String {
-    // The rest can close a tag that this opens.
-    let mut out = escape_tags(&format!("{text}>"));
-    out.pop();
+    // The rest can go on with a tag that this opens, even right after the `<`.
+    let mut out = escape_tags(&format!("{text}a>"));
+    out.truncate(out.len().saturating_sub(2));
     escape_start(out)
 }
 

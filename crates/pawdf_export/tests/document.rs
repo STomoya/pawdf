@@ -2,7 +2,7 @@ mod common;
 
 use common::K::{El, Mc};
 use common::{h, m, p, runs, t, tb};
-use pawdf_export::{Node, Options, PageExport};
+use pawdf_export::{Node, Options, PageExport, markdown, markdown_start};
 use pawdf_reader::{DiagnosticKind, Document};
 
 fn export(doc: &Document) -> Vec<PageExport> {
@@ -1210,4 +1210,12 @@ fn unknown_last_paragraph_ends_the_search() {
     let doc = common::tagged(&[&contents[0], &contents[1]], roots);
     let out = export(&doc);
     assert_eq!(out[1].continues, "", "{out:?}");
+}
+
+#[test]
+fn tag_broken_at_a_soft_hyphen_stays_escaped() {
+    let line = |s: &str| shown_as(s, &t(10, 50, 500, LINE));
+    let out = export(&pages(&[line("a tag <\u{ad}"), t(10, 50, 650, "script>x")]));
+    let whole = markdown_start(&out[1].continues) + &markdown(&out[1].nodes);
+    assert_eq!(whole, "a tag \\<script>x");
 }

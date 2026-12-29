@@ -229,6 +229,7 @@ fn first_halves_are_escaped_as_paragraphs_are() {
         ("a & \"b\" of ", "the text"),
         ("use the <b> tag and ", "the </b> tag"),
         ("a tag <script ", "src=x> goes on"),
+        ("a tag <", "script>x"),
         ("a formula 1 < 2 or ", "3 > 2"),
         ("1. is no item but ", "a text"),
         ("# is no heading but ", "a text"),
