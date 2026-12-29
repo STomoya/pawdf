@@ -1,4 +1,4 @@
-"""Export to HTML or Markdown, for feeding text to other programs such as a search index.
+r"""Export to HTML or Markdown, for feeding text to other programs such as a search index.
 
 ``html`` and ``markdown`` export a whole document, one result per page, without running headers,
 footers and page numbers. ``html_page`` and ``markdown_page`` export one page as it is.
@@ -21,10 +21,13 @@ page's own headings gives the section of any text::
         path = page.path
         for line in page.text.splitlines():
             if heading := re.match(r'(#{1,6}) (.*)', line):
-                level = len(heading[1])
-                path = [h for h in path if h[0] < level] + [(level, heading[2])]
+                level, title = len(heading[1]), heading[2].replace(r'\<', '<')
+                path = [h for h in path if h[0] < level] + [(level, title)]
             elif line:
                 print(path, line)
+
+Markdown writes ``<`` in a heading as ``\<``, ``path`` does not. In HTML, look for ``<h1>`` to ``<h6>``
+and pass the title to the standard library's ``html.unescape``.
 
 Pictures are referenced, not included. ``<img data-index="1">`` in HTML and
 ``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``, which

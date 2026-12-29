@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
+from textwrap import dedent
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -66,6 +69,18 @@ def test_path() -> None:
     for whole in (export.html, export.markdown):
         assert [page.path for page in whole(doc)] == [[], [(1, 'Big & bold')]]
     assert export.markdown_page(doc[1]).path == []
+
+
+def test_documented_way_to_go_on_from_path() -> None:
+    """The example in the module's docstring gives the path of the next page."""
+    assert export.__doc__
+    example = export.__doc__.split('::\n\n')[1].split('\n\n')[0]
+    first, second = export.markdown(two_pages(_CONTENT.replace(b'Big', b'<b>Big')))
+    lines: list[tuple[list[tuple[int, str]], str]] = []
+    names: dict[str, Any] = {'doc': None, 're': re, 'print': lambda *line: lines.append(line)}
+    names['export'] = SimpleNamespace(markdown=lambda _: [first])
+    exec(dedent(example), names)
+    assert lines == [(second.path, 'a line of body text')]
 
 
 def test_diagnostics() -> None:
