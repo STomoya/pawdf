@@ -24,8 +24,8 @@ use draft::Draft;
 use headings::Headings;
 use tagged::Tree;
 
-pub use html::html;
-pub use markdown::markdown;
+pub use html::{html, html_start};
+pub use markdown::{markdown, markdown_start};
 pub use tree::{Cell, Node, PageExport, Table};
 
 /// Settings for [`page`] and [`document`].

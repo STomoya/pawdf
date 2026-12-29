@@ -32,8 +32,8 @@ and pass the title to the standard library's ``html.unescape``.
 ``continues`` is the first half of a paragraph that a page break cut, so ``page.continues + page.text``
 in Markdown starts with the whole paragraph. It is a copy: the half stays on the page before, where
 footnotes or a table can follow it, so text put together this way has it twice over the document. Of a
-paragraph over three pages, it is only the part on the page before. Like ``path``, it is not escaped; in HTML it
-goes after the page's first ``<p>``. A paragraph is found to go on when it does not end like a sentence,
+paragraph over three pages, it is only the part on the page before. It is escaped as the page's text is; in HTML
+it goes after the page's first ``<p>``. A paragraph is found to go on when it does not end like a sentence,
 its last line is full, and the next page starts in lowercase, or in Chinese or Japanese. One that goes on
 with a capital letter, such as a name or a German noun, is missed.
 

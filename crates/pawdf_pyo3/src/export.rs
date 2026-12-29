@@ -44,11 +44,14 @@ impl ExportPage {
     }
 }
 
+/// Of a page, and of the first half of a cut paragraph.
+type Writers = (fn(&[Node]) -> String, fn(&str) -> String);
+
 /// Exports with the GIL released, then builds the Python objects.
 fn run(
     py: Python<'_>,
     params: Params,
-    write: fn(&[Node]) -> String,
+    (write, start): Writers,
     export: impl Send + FnOnce(&Options) -> Result<Vec<PageExport>, Error>,
 ) -> PyResult<Vec<ExportPage>> {
     let pages = py.detach(|| {
@@ -57,7 +60,7 @@ fn run(
             (
                 write(&p.nodes),
                 p.path,
-                p.continues,
+                start(&p.continues),
                 p.removed,
                 p.diagnostics,
             )
@@ -83,7 +86,7 @@ fn run(
 }
 
 macro_rules! exporters {
-    ($($(#[$doc:meta])* $whole:ident, $single:ident, $write:path;)*) => {$(
+    ($($(#[$doc:meta])* $whole:ident, $single:ident, $write:path, $start:path;)*) => {$(
         $(#[$doc])*
         #[pyfunction]
         #[pyo3(signature = (doc, *, line_overlap=0.5, char_margin=2.0, line_margin=0.5, word_margin=0.1, boxes_flow=Some(0.5), detect_vertical=false))]
@@ -107,7 +110,7 @@ macro_rules! exporters {
                 detect_vertical,
             };
             let doc = &doc.get().0;
-            run(py, params, $write, |o| pawdf_export::document(doc, o))
+            run(py, params, ($write, $start), |o| pawdf_export::document(doc, o))
         }
 
         $(#[$doc])*
@@ -134,7 +137,7 @@ macro_rules! exporters {
             };
             let page = &page.get().0;
             let export = |o: &Options| Ok(vec![pawdf_export::page(page, o)?]);
-            let out = run(py, params, $write, export)?.pop();
+            let out = run(py, params, ($write, $start), export)?.pop();
             out.ok_or_else(|| PyRuntimeError::new_err("no page was exported"))
         }
     )*};
@@ -142,7 +145,7 @@ macro_rules! exporters {
 
 exporters! {
     /// Exports to HTML. Releases the GIL while reading and analyzing.
-    export_html, export_html_page, pawdf_export::html;
+    export_html, export_html_page, pawdf_export::html, pawdf_export::html_start;
     /// Exports to Markdown. Releases the GIL while reading and analyzing.
-    export_markdown, export_markdown_page, pawdf_export::markdown;
+    export_markdown, export_markdown_page, pawdf_export::markdown, pawdf_export::markdown_start;
 }

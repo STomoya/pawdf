@@ -21,6 +21,12 @@ pub fn html(nodes: &[Node]) -> String {
     out
 }
 
+/// Writes the first half of a paragraph, [`PageExport::continues`](crate::PageExport::continues),
+/// to put after the `<p>` of the HTML that starts with the rest of it.
+pub fn html_start(text: &str) -> String {
+    Escaped(text).to_string()
+}
+
 struct Escaped<'a>(&'a str);
 
 impl fmt::Display for Escaped<'_> {

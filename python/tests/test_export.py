@@ -80,6 +80,17 @@ def test_continues() -> None:
     assert export.markdown_page(doc[1]).continues == ''
 
 
+def test_continues_is_escaped_as_the_text_is() -> None:
+    """Text of the document cannot add tags through ``continues``."""
+    doc = two_pages(b'BT /F1 10 Tf 50 650 Td (a line with <b> & <script>x</script> in it and) Tj ET')
+    [first, second] = export.markdown(doc)
+    assert second.continues == first.text + ' '
+    assert r'\<script>' in second.continues
+    [first, second] = export.html(doc)
+    assert f'<p>{second.continues.rstrip()}</p>' == first.text
+    assert '&lt;script&gt;' in second.continues
+
+
 def test_documented_way_to_go_on_from_path() -> None:
     """The example in the module's docstring gives the path of the next page."""
     assert export.__doc__
