@@ -14,6 +14,7 @@ mod untagged;
 mod wrap;
 
 use std::fmt;
+use std::sync::Arc;
 
 use pawdf_layout::pdfminer::Params;
 use pawdf_reader::{Document, Page};
@@ -87,11 +88,24 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
     }
     let removed = running::remove(&mut drafts);
     let headings = Headings::new(&mut drafts);
+    // Shared by the pages, as one long heading can stay open over all of them.
+    let mut open: Vec<(u8, Arc<str>)> = Vec::new();
     let pages = drafts.into_iter().zip(removed);
     Ok(pages
-        .map(|(d, removed)| PageExport {
-            removed,
-            ..d.finish(&headings)
+        .map(|(d, removed)| {
+            let page = d.finish(&headings);
+            let path = open.clone();
+            for node in &page.nodes {
+                if let Node::Heading { level, text } = node {
+                    open.retain(|(l, _)| l < level);
+                    open.push((*level, text.as_str().into()));
+                }
+            }
+            PageExport {
+                path,
+                removed,
+                ..page
+            }
         })
         .collect())
 }

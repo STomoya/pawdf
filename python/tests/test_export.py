@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
+from textwrap import dedent
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -52,6 +55,32 @@ def test_page_numbers_are_removed_from_documents_only() -> None:
     single = export.html_page(doc[0])
     assert single.text.endswith('<p>- 7 -</p>')
     assert single.removed == []
+
+
+def two_pages(content: bytes = _CONTENT) -> pawdf.Document:
+    """Two pages with the same content."""
+    page = b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources ' + FONT_RES + b' >>'
+    return pawdf.Document(_pdf(content, FONT_RES, extra=(page,), kids=b'3 0 R 6 0 R'))
+
+
+def test_path() -> None:
+    """A document export tells the headings open where each page starts."""
+    doc = two_pages()
+    for whole in (export.html, export.markdown):
+        assert [page.path for page in whole(doc)] == [[], [(1, 'Big & bold')]]
+    assert export.markdown_page(doc[1]).path == []
+
+
+def test_documented_way_to_go_on_from_path() -> None:
+    """The example in the module's docstring gives the path of the next page."""
+    assert export.__doc__
+    example = export.__doc__.split('::\n\n')[1].split('\n\n')[0]
+    first, second = export.markdown(two_pages(_CONTENT.replace(b'Big', b'<b>Big')))
+    lines: list[tuple[list[tuple[int, str]], str]] = []
+    names: dict[str, Any] = {'doc': None, 're': re, 'print': lambda *line: lines.append(line)}
+    names['export'] = SimpleNamespace(markdown=lambda _: [first])
+    exec(dedent(example), names)
+    assert lines == [(second.path, 'a line of body text')]
 
 
 def test_diagnostics() -> None:

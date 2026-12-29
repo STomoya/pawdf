@@ -1056,6 +1056,12 @@ class ExportPage:
     def text(self) -> str:
         """The page as HTML or Markdown; empty for a page without content."""
     @property
+    def path(self) -> list[tuple[int, str]]:
+        """The headings open where the page starts, outermost first, as (level, text). The text is not
+        escaped. Headings inside lists do not count. Always empty from ``html_page`` and
+        ``markdown_page``. See ``pawdf.export`` for the path of text further down.
+        """
+    @property
     def removed(self) -> list[str]:
         """Text left out as a running header, footer or page number, in page order. Always empty
         from ``html_page`` and ``markdown_page``. Headers a tagged PDF marks as artifacts are left

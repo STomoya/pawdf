@@ -958,3 +958,61 @@ fn large_turned_stamp_on_each_page_is_dropped() {
         assert_eq!(page.removed, ["DRAFT"], "{page:?}");
     }
 }
+
+fn paths(doc: &Document) -> Vec<Vec<(u8, String)>> {
+    let path = |e: PageExport| e.path.iter().map(|(l, s)| (*l, s.to_string())).collect();
+    export(doc).into_iter().map(path).collect()
+}
+
+#[test]
+fn path_tells_the_headings_open_where_a_page_starts() {
+    let doc = headed(&[
+        &[t(14, 50, 650, "1 Alpha"), tb(10, 50, 550, "1.1 Beta")],
+        &[],
+        &[tb(10, 50, 650, "1.2 Gamma"), tb(10, 50, 550, "1.2.1 Delta")],
+        &[t(14, 50, 650, "2 Epsilon")],
+        &[tb(10, 50, 650, "2.1.1 Zeta")],
+        &[],
+    ]);
+    let want: [&[(u8, &str)]; 6] = [
+        &[],
+        &[(1, "1 Alpha"), (2, "1.1 Beta")],
+        &[(1, "1 Alpha"), (2, "1.1 Beta")],
+        &[(1, "1 Alpha"), (2, "1.2 Gamma"), (3, "1.2.1 Delta")],
+        &[(1, "2 Epsilon")],
+        &[(1, "2 Epsilon"), (3, "2.1.1 Zeta")],
+    ];
+    assert_eq!(paths(&doc), want.map(at));
+}
+
+#[test]
+fn path_of_a_single_page_is_empty() {
+    let doc = headed(&[&[t(14, 50, 650, "1 Alpha")], &[]]);
+    assert_eq!(paths(&doc)[1], at(&[(1, "1 Alpha")]));
+    assert!(common::export(&doc, 1).path.is_empty());
+}
+
+#[test]
+fn path_leaves_out_headings_inside_lists() {
+    let contents = [
+        [
+            m(0, &t(18, 50, 700, "Title")),
+            m(1, &t(10, 50, 650, "Step")),
+        ]
+        .concat(),
+        m(0, &t(10, 50, 700, "text")),
+    ];
+    let step = El("LBody", "", vec![El("H2", "", vec![Mc(0, 1)])]);
+    let roots = vec![
+        El("H1", "", vec![Mc(0, 0)]),
+        El("L", "", vec![El("LI", "", vec![step])]),
+        El("P", "", vec![Mc(1, 0)]),
+    ];
+    let doc = common::tagged(&[&contents[0], &contents[1]], roots);
+    let list = &export(&doc)[0].nodes[1];
+    assert!(
+        matches!(list, Node::List { items, .. } if items[0] == [h(2, "Step")]),
+        "{list:?}"
+    );
+    assert_eq!(paths(&doc)[1], at(&[(1, "Title")]));
+}

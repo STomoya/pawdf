@@ -506,14 +506,15 @@ impl Pickle for ExportPage {
     const EXTRAS: usize = 1;
     fn state(&self, py: Python<'_>) -> PyResult<(Vec<u8>, Vec<Py<PyAny>>)> {
         Ok((
-            encode(&(&self.text, &self.removed))?,
+            encode(&(&self.text, self.path(), &self.removed))?,
             vec![self.diagnostics.clone_ref(py).into_any()],
         ))
     }
     fn restore(py: Python<'_>, payload: &[u8], x: &Extras<'_>) -> PyResult<Self> {
-        let (text, removed) = decode(py, Self::CLASS, payload)?;
+        let (text, path, removed): (_, Vec<(u8, String)>, _) = decode(py, Self::CLASS, payload)?;
         Ok(ExportPage {
             text,
+            path: path.into_iter().map(|(l, s)| (l, s.into())).collect(),
             removed,
             diagnostics: x.list(0)?,
         })

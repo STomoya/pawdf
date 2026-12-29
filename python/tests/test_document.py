@@ -24,11 +24,13 @@ def _pdf(
     trailer_extra: bytes = b'',
     extra: tuple[bytes, ...] = (),
     catalog_extra: bytes = b'',
+    *,
+    kids: bytes = b'3 0 R',
 ) -> bytes:
-    """Build a one-page PDF with correct xref offsets; object 5 is Helvetica, `extra` follows from 6."""
+    """Build a PDF with correct xref offsets; object 3 is a page, 5 is Helvetica, `extra` follows from 6."""
     objects = [
         b'<< /Type /Catalog /Pages 2 0 R ' + catalog_extra + b' >>',
-        b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Pages /Kids [%s] /Count %d >>' % (kids, kids.count(b'R')),
         b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources ' + resources + b' >>',
         _stream(content),
         HELV,
