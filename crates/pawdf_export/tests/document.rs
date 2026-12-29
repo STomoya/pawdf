@@ -1016,3 +1016,147 @@ fn path_leaves_out_headings_inside_lists() {
     );
     assert_eq!(paths(&doc)[1], at(&[(1, "Title")]));
 }
+
+const LINE: &str = "this line of the text is as wide as its column and";
+const REST: &str = "goes on up here. More of the text follows it.";
+
+/// Three full lines, then `last`, from the middle of the page.
+fn column(last: &str) -> String {
+    let lines = [LINE, LINE, LINE, last].into_iter().zip(0..);
+    lines.map(|(s, i)| t(10, 50, 500 - 12 * i, s)).collect()
+}
+
+/// What `text` shows, as `/ActualText`.
+fn shown_as(text: &str, body: &str) -> String {
+    let hex: String = text.encode_utf16().map(|u| format!("{u:04X}")).collect();
+    format!("/Span << /ActualText <FEFF{hex}> >> BDC {body}EMC ")
+}
+
+fn continues(contents: &[String]) -> Vec<String> {
+    let out = export(&pages(contents));
+    out.into_iter().map(|e| e.continues).collect()
+}
+
+#[test]
+fn page_tells_the_first_half_of_its_first_paragraph() {
+    let half = format!("{LINE} {LINE} {LINE} {LINE} ");
+    let rest = t(10, 50, 650, REST);
+    assert_eq!(continues(&[column(LINE), rest.clone()]), ["", &half]);
+    // The first page's own text stays as it is.
+    let doc = pages(&[column(LINE), rest.clone()]);
+    let out = export(&doc);
+    assert_eq!(out[0].nodes, [p(half.trim_end())]);
+    assert_eq!(out[1].nodes, [p(REST)]);
+    assert_eq!(common::export(&doc, 1).continues, "");
+
+    let larger = rest.replace("/F1 10 Tf", "/F1 10.4 Tf");
+    assert_eq!(continues(&[column(LINE), larger]), ["", &half]);
+
+    let note = t(
+        7,
+        50,
+        150,
+        "1 A note in small type, at the foot of the page.",
+    );
+    let picture = "q 200 0 0 100 50 250 cm /Im1 Do Q ";
+    let below = [column(LINE), picture.to_owned(), note].concat();
+    assert_eq!(continues(&[below, rest]), ["", &half]);
+}
+
+#[test]
+fn halves_are_joined_as_lines_are() {
+    let split = "this line of the text is as wide as its col deposi-";
+    let out = continues(&[column(split), t(10, 50, 650, "tion goes on.")]);
+    assert!(out[1].ends_with("its col deposi"), "{out:?}");
+
+    let soft = shown_as("its col deposi\u{ad}", &t(10, 50, 464, LINE));
+    let first = column("").replace(&t(10, 50, 464, ""), &soft);
+    let out = continues(&[first, t(10, 50, 650, "tion goes on.")]);
+    assert!(out[1].ends_with("its col deposi"), "{out:?}");
+
+    let line = |y: u32, s: &str| shown_as(s, &t(10, 50, y, LINE));
+    let first = [line(500, "機能を有効にするには"), line(488, "当該")].concat();
+    let out = continues(&[first, line(650, "コンテンツの特性による。")]);
+    assert_eq!(out[1], "機能を有効にするには当該");
+}
+
+#[test]
+fn paragraph_over_three_pages_has_the_half_before() {
+    let middle = column(LINE).replacen(LINE, "middle of the text is as wide as its column and", 1);
+    let out = continues(&[column(LINE), middle, t(10, 50, 650, REST)]);
+    assert!(out[1].starts_with("this line"), "{out:?}");
+    assert!(out[2].starts_with("middle of"), "{out:?}");
+}
+
+#[test]
+fn other_pages_do_not_go_on() {
+    let rest = || t(10, 50, 650, REST);
+    let picture = "q 200 0 0 100 50 680 cm /Im1 Do Q ".to_owned();
+    for (why, first, second) in [
+        ("full stop", column(&format!("{LINE}.")), rest()),
+        ("closed", column(&format!("{LINE}.\\)")), rest()),
+        ("note mark", column(&format!("{LINE}.12")), rest()),
+        (
+            "room left",
+            column("this one is not so wide as it, and"),
+            rest(),
+        ),
+        ("capital", column(LINE), t(10, 50, 650, "Goes on up here.")),
+        ("digit", column(LINE), t(10, 50, 650, "12 goes on up here.")),
+        (
+            "heading after",
+            column(LINE) + &tb(10, 50, 300, "2 Terms"),
+            rest(),
+        ),
+        (
+            "heading first",
+            column(LINE),
+            tb(10, 50, 700, "terms") + &rest(),
+        ),
+        ("picture first", column(LINE), picture + &rest()),
+        (
+            "small first",
+            column(LINE),
+            t(7, 50, 700, "a small line that is on top of the page") + &rest(),
+        ),
+        ("empty page", String::new(), rest()),
+        ("then empty", column(LINE), String::new()),
+    ] {
+        assert_eq!(continues(&[first, second]), ["", ""], "{why}");
+    }
+}
+
+/// Two tagged pages: full lines, `last` and `after` them on the first, `first` and more on the second.
+fn tagged_halves(last: &str, after: (&'static str, &str), first: &str) -> Vec<String> {
+    let contents = [
+        m(0, &column(last)) + &m(1, after.1),
+        m(0, &t(10, 50, 650, first)) + &m(1, &t(10, 50, 600, LINE)),
+    ];
+    let p = |page, id| El("P", "", vec![Mc(page, id)]);
+    let after = match after.0 {
+        "L" => El("L", "", vec![El("LI", "", vec![p(0, 1)])]),
+        "Table" => {
+            let cell = El("TD", "", vec![Mc(0, 1)]);
+            El("Table", "", vec![El("TR", "", vec![cell])])
+        }
+        role => El(role, "", vec![Mc(0, 1)]),
+    };
+    let roots = vec![p(0, 0), after, p(1, 0), p(1, 1)];
+    let doc = common::tagged(&[&contents[0], &contents[1]], roots);
+    export(&doc).into_iter().map(|e| e.continues).collect()
+}
+
+#[test]
+fn tagged_pages_tell_the_first_half_too() {
+    let half = format!("{LINE} {LINE} {LINE} {LINE} ");
+    let note = t(7, 50, 150, "1 A note in small type.");
+    let below = t(10, 50, 300, "An item");
+    assert_eq!(tagged_halves(LINE, ("Note", &note), REST), ["", &half]);
+    assert_eq!(tagged_halves(LINE, ("L", &below), REST), ["", ""]);
+    assert_eq!(tagged_halves(LINE, ("H1", &below), REST), ["", ""]);
+    assert_eq!(tagged_halves(LINE, ("Note", &note), "xii"), ["", ""]);
+    assert_eq!(tagged_halves(LINE, ("Note", &note), "Goes on."), ["", ""]);
+    assert_eq!(tagged_halves(LINE, ("Table", &below), REST), ["", &half]);
+    let short = "this one is not so wide as it, and";
+    assert_eq!(tagged_halves(short, ("Note", &note), REST), ["", ""]);
+}

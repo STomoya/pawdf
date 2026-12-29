@@ -28,9 +28,7 @@ pub(crate) fn join<'a>(
     let mut out: Vec<Vec<SetLine>> = Vec::with_capacity(blocks.len());
     let mut start = 0_usize;
     for block in blocks {
-        let from = start.saturating_sub(COLUMN_LINES + 1);
-        let to = lines.len().min(start + COLUMN_LINES);
-        let around = lines.get(from..to).unwrap_or_default();
+        let around = around(&lines, start);
         start += block.len();
         let last = out.last().and_then(|b| b.last());
         let joins = last.zip(block.first()).is_some_and(|(a, b)| {
@@ -44,6 +42,13 @@ pub(crate) fn join<'a>(
         }
     }
     out
+}
+
+/// The lines near the end of line `end - 1`.
+pub(crate) fn around<'a, 'b>(lines: &'b [&'a Line], end: usize) -> &'b [&'a Line] {
+    let from = end.saturating_sub(COLUMN_LINES + 1);
+    let to = lines.len().min(end + COLUMN_LINES);
+    lines.get(from..to).unwrap_or_default()
 }
 
 /// Whether the lines where two blocks meet make one heading together, or are none.
@@ -70,32 +75,45 @@ pub(crate) fn is_wide(line: &Line) -> bool {
 /// Whether `a` was wrapped and goes on in `b`: the first word of `b` would not have fitted in the
 /// column.
 fn goes_on(a: &Line, b: &Line, around: &[&Line], content: &PageContent) -> bool {
-    let height = |l: &Line| l.bbox.y1 - l.bbox.y0;
     let h = height(a);
-    let beside = |l: &Line| {
-        l.orientation == Orientation::Horizontal
-            && (height(l) - h).abs() <= SAME_HEIGHT * h
-            && l.bbox.x0 < a.bbox.x1
-            && a.bbox.x0 < l.bbox.x1
-    };
     let gap = a.bbox.y0 - b.bbox.y1;
-    let near = a.orientation == Orientation::Horizontal
-        && beside(b)
+    let near = in_column(a, b)
         && (-0.5 * h..=LINE_GAP * h).contains(&gap)
-        && is_wide(a)
-        && !has_leader(&a.text)
         // `2016.` ends a reference.
         && (b.text.trim_end().ends_with('.') || !is_page_number(&b.text));
-    if !near {
-        return false;
+    near && word(b, content)
+        .zip(room(a, around))
+        .is_some_and(|(word, room)| word > room)
+}
+
+fn height(line: &Line) -> f64 {
+    line.bbox.y1 - line.bbox.y0
+}
+
+/// Whether `other` is a line of the text that `line` is in, by its height and place.
+fn in_column(line: &Line, other: &Line) -> bool {
+    other.orientation == Orientation::Horizontal
+        && (height(other) - height(line)).abs() <= SAME_HEIGHT * height(line)
+        && other.bbox.x0 < line.bbox.x1
+        && line.bbox.x0 < other.bbox.x1
+}
+
+/// How wide a word the line had room for in its column, below 0 for none; `None` when it is not
+/// of a text.
+pub(crate) fn room(line: &Line, around: &[&Line]) -> Option<f64> {
+    if line.orientation != Orientation::Horizontal || !is_wide(line) || has_leader(&line.text) {
+        return None;
     }
-    let word = b.words.iter().take(1).flat_map(|w| &w.glyphs);
-    let word = word.filter_map(|g| content.glyphs.get(*g));
-    let Some(word) = first_word(word.map(|g| (g.text.as_str(), g.advance))) else {
-        return false;
-    };
-    let end = a.bbox.x1 + SPACE * h + word;
-    !around.iter().any(|l| beside(l) && l.bbox.x1 >= end)
+    let ends = around.iter().filter(|l| in_column(line, l));
+    let edge = ends.map(|l| l.bbox.x1).fold(line.bbox.x1, f64::max);
+    Some(edge - line.bbox.x1 - SPACE * height(line))
+}
+
+/// The width of the line's first word.
+pub(crate) fn word(line: &Line, content: &PageContent) -> Option<f64> {
+    let glyphs = line.words.iter().take(1).flat_map(|w| &w.glyphs);
+    let glyphs = glyphs.filter_map(|g| content.glyphs.get(*g));
+    first_word(glyphs.map(|g| (g.text.as_str(), g.advance)))
 }
 
 /// The width of a word, given as its glyphs' texts and advances, up to where it could first be

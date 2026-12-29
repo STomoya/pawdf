@@ -71,6 +71,15 @@ def test_path() -> None:
     assert export.markdown_page(doc[1]).path == []
 
 
+def test_continues() -> None:
+    """A document export tells the first half of a paragraph cut by the page break."""
+    doc = two_pages(b'BT /F1 10 Tf 50 650 Td (and this line is a part of a text) Tj ET')
+    for whole in (export.html, export.markdown):
+        first, second = whole(doc)
+        assert (first.continues, second.continues) == ('', 'and this line is a part of a text ')
+    assert export.markdown_page(doc[1]).continues == ''
+
+
 def test_documented_way_to_go_on_from_path() -> None:
     """The example in the module's docstring gives the path of the next page."""
     assert export.__doc__

@@ -543,6 +543,7 @@ fn next_part(
 }
 
 fn append(whole: &mut Item, part: Item) {
+    whole.ends = None;
     whole.bbox = whole.bbox.zip(part.bbox).map(|(a, b)| union(a, b));
     let Kind::Text { text, lines, .. } = &mut whole.kind else {
         return;
@@ -606,6 +607,7 @@ mod tests {
                 x1: x0 + 5.,
                 y1: 10.,
             }),
+            ends: None,
             kind: Kind::Text {
                 text: text.into(),
                 lines: 1,

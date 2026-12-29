@@ -98,6 +98,7 @@ fn ruled_tables(
                 cols: t.cols,
                 cells,
             })),
+            ends: None,
         });
     }
     Ok(items)

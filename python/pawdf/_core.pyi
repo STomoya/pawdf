@@ -1062,6 +1062,13 @@ class ExportPage:
         ``markdown_page``. See ``pawdf.export`` for the path of text further down.
         """
     @property
+    def continues(self) -> str:
+        """The first half of the paragraph the page starts with, when a page break cut it. ``continues`` and
+        ``text`` make the whole paragraph. It is a copy: the page before still ends with this text. Not
+        escaped. Empty when the page starts with anything else, and always from ``html_page`` and
+        ``markdown_page``. See ``pawdf.export``.
+        """
+    @property
     def removed(self) -> list[str]:
         """Text left out as a running header, footer or page number, in page order. Always empty
         from ``html_page`` and ``markdown_page``. Headers a tagged PDF marks as artifacts are left

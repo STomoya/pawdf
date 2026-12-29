@@ -17,6 +17,10 @@ for page in export.markdown(pawdf.open('report.pdf')):
 `[(1, '5 Training'), (2, '5.4 Regularization')]`, so that a search index knows what the text of each
 page is about. The module's docstring shows how to go on from it for text further down.
 
+`page.continues` holds the first half of a paragraph that was cut by the page break, so that
+`page.continues + page.text` starts with the whole one. The half also stays at the end of the page
+before.
+
 Pictures are written as references, such as `![A cat](pawdf:image/0)` for
 `page.content().images[0]`. See the module's docstring for their form in HTML.
 

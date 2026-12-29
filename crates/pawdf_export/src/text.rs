@@ -1,6 +1,6 @@
 //! Text cleanup and line joining.
 
-const SOFT_HYPHEN: char = '\u{ad}';
+pub(crate) const SOFT_HYPHEN: char = '\u{ad}';
 
 /// Collapses whitespace, and removes soft hyphens and control characters.
 pub(crate) fn clean(s: &str) -> String {
@@ -48,7 +48,7 @@ pub(crate) fn join_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> String
 }
 
 /// Whether two characters meet inside Chinese or Japanese text.
-fn joins_cjk(a: char, b: char) -> bool {
+pub(crate) fn joins_cjk(a: char, b: char) -> bool {
     let shared = |c: char| matches!(c, '\u{2014}' | '\u{2018}'..='\u{201d}' | '\u{2026}');
     is_cjk(a) && (is_cjk(b) || shared(b)) || shared(a) && is_cjk(b)
 }
