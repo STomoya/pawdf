@@ -1,7 +1,7 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{h, m, p, t, tb};
+use common::{h, m, p, runs, t, tb};
 use pawdf_export::{Node, Options, PageExport};
 use pawdf_reader::{DiagnosticKind, Document};
 
@@ -908,4 +908,53 @@ fn few_numbers_count_when_as_deep_as_those_of_larger_styles() {
         (3, "Errors"),
     ];
     assert_eq!(levels(&headed(&[&lines])), at(&want));
+}
+
+#[test]
+fn header_that_only_starts_in_large_type_is_dropped() {
+    for bold in [false, true] {
+        let page = |i: u32| {
+            let header = [
+                (14, bold, "Annual Report"),
+                (8, bold, &*format!(" | Internal use only | {i}")),
+            ];
+            let line = |k: u32| t(10, 50, 600 - 12 * k, &format!("text {i} {k} that goes on"));
+            runs(50, 770, &header) + &(0..8).map(line).collect::<String>()
+        };
+        let out = export(&pages(&(1..5).map(page).collect::<Vec<_>>()));
+        for (i, page) in out.iter().enumerate() {
+            let header = format!("Annual Report | Internal use only | {}", i + 1);
+            assert_eq!(page.removed, [header], "{page:?}");
+        }
+    }
+}
+
+#[test]
+fn bold_header_of_a_few_pages_that_starts_in_large_type_is_no_heading() {
+    let header = [(14, true, "Report"), (8, true, " | Annex A, internal use")];
+    let page = |i: u32| {
+        let line = |k: u32| t(10, 50, 600 - 12 * k, &format!("text {i} {k} that goes on"));
+        let header = match i {
+            0..3 => runs(50, 770, &header),
+            _ => String::new(),
+        };
+        header + &(0..8).map(line).collect::<String>()
+    };
+    let out = export(&pages(&(0..12).map(page).collect::<Vec<_>>()));
+    for page in &out[..3] {
+        assert_eq!(page.nodes[0], p("Report | Annex A, internal use"));
+    }
+}
+
+#[test]
+fn large_turned_stamp_on_each_page_is_dropped() {
+    let page = |i: u32| {
+        let line = |k: u32| t(10, 50, 600 - 12 * k, &format!("text {i} {k} that goes on"));
+        let stamp = "BT /F1 18 Tf 0 1 -1 0 300 700 Tm (DRAFT) Tj ET ";
+        stamp.to_owned() + &(0..8).map(line).collect::<String>()
+    };
+    let out = export(&pages(&(0..4).map(page).collect::<Vec<_>>()));
+    for page in &out {
+        assert_eq!(page.removed, ["DRAFT"], "{page:?}");
+    }
 }

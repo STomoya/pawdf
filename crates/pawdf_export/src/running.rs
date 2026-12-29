@@ -34,11 +34,11 @@ pub(crate) fn remove(drafts: &mut [Draft]) -> Vec<Vec<String>> {
             d.items.retain_mut(|i| {
                 let repeats = repeated.next().unwrap_or_default();
                 let at_edge = edge(i, height, BAND).is_some();
-                let Kind::Text { text, size, .. } = &mut i.kind else {
+                let Kind::Text { text, main, .. } = &mut i.kind else {
                     return true;
                 };
                 // Large text is usually a title, which slides can repeat.
-                let keep = is_large(*size, body) || !(repeats || at_edge && is_page_number(text));
+                let keep = is_large(*main, body) || !(repeats || at_edge && is_page_number(text));
                 if !keep {
                     taken.push(std::mem::take(text));
                 }
@@ -77,7 +77,12 @@ fn clear_headers(drafts: &mut [Draft], body: u32) {
                 let pages = found.get(key);
                 pages.is_some_and(|pages| pages.binary_search(&page).is_ok())
             });
-            if repeats && let Kind::Text { bold, .. } = &mut i.kind {
+            if repeats
+                && let Kind::Text {
+                    size, main, bold, ..
+                } = &mut i.kind
+            {
+                *size = *main;
                 *bold = false;
             }
         }
@@ -93,14 +98,14 @@ type Header = (bool, String, Option<i64>);
 fn bold_header(item: &Item, page: usize, height: f64, body: u32) -> Vec<Header> {
     let Kind::Text {
         text,
-        size,
+        main,
         bold: true,
         ..
     } = &item.kind
     else {
         return Vec::new();
     };
-    let Some(top) = edge(item, height, BAND).filter(|_| !is_large(*size, body)) else {
+    let Some(top) = edge(item, height, BAND).filter(|_| !is_large(*main, body)) else {
         return Vec::new();
     };
     let offset = |number: &str| Some(i64::from(number.parse::<u32>().ok()?) - page as i64);
