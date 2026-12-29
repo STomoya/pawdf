@@ -46,7 +46,7 @@ pub(crate) enum Kind {
     Text {
         text: String,
         lines: usize,
-        /// Its smallest glyph's, or if it is bold, most of its characters', in half points.
+        /// Its [`title_size`], in half points.
         size: u32,
         bold: bool,
     },
@@ -88,6 +88,26 @@ fn add(to: &mut Sizes, sizes: &Sizes) {
 pub(crate) fn main_size(sizes: &Sizes) -> u32 {
     let most = sizes.iter().max_by_key(|(s, n)| (**n, Reverse(**s)));
     most.map_or(0, |(s, _)| *s)
+}
+
+/// The size of a title set in these glyphs: its first letter's or most characters', the larger one.
+/// Note marks, small capitals and code words are smaller than the title they are in.
+fn title_size<'a>(glyphs: impl Iterator<Item = &'a Glyph> + Clone, text: &str) -> u32 {
+    let most = main_size(&count_sizes(glyphs.clone()));
+    let is_letter = |c: &char| c.is_alphabetic();
+    let mut letters = glyphs.filter(|g| g.text.chars().any(|c| is_letter(&c)));
+    let mut next_size = || letters.find_map(size);
+    let Some(first) = next_size() else {
+        return most;
+    };
+    // A drop cap or the letter over a part of an index, unless it starts small capitals.
+    let alone = next_size().is_some_and(|next| next < first);
+    let capitals = text.chars().skip_while(|c| !is_letter(c)).nth(1);
+    if alone && !capitals.is_some_and(char::is_uppercase) {
+        most
+    } else {
+        most.max(first)
+    }
 }
 
 /// The page rotation under which the glyph would be upright; `None` when it is slanted. A few
@@ -267,7 +287,7 @@ pub(crate) fn text_items(
     let fonts = bold.unwrap_or_default();
     let set = |line| {
         let glyphs = || shown(line, content);
-        let size = main_size(&count_sizes(glyphs()));
+        let size = title_size(glyphs(), &line.text);
         let whole = is_bold(glyphs(), fonts);
         let edge = |g: Option<&Glyph>| !whole && g.is_some_and(|g| is_bold([g], fonts));
         SetLine {
@@ -301,7 +321,7 @@ pub(crate) fn text_items(
 }
 
 /// The line's glyphs that have a size, without spaces.
-fn shown<'a>(line: &'a Line, content: &'a PageContent) -> impl Iterator<Item = &'a Glyph> {
+fn shown<'a>(line: &'a Line, content: &'a PageContent) -> impl Iterator<Item = &'a Glyph> + Clone {
     let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
     glyphs.filter(|g| size(g).is_some())
 }
@@ -342,18 +362,18 @@ fn text_item(
     let glyphs = lines.iter().flat_map(|l| l.line.glyphs.iter().copied());
     let shown = || lines.iter().flat_map(|l| shown(l.line, content));
     let bold = is_bold(shown(), bold);
-    let sizes = count_sizes(shown());
-    let size = match bold {
-        true => main_size(&sizes),
-        false => sizes.first_key_value().map_or(0, |(least, _)| *least),
+    // Turned text is a stamp or an axis label, never a heading.
+    let size = if turned {
+        0
+    } else {
+        title_size(shown(), &text)
     };
     Some(Item {
         bbox: glyphs_box(content, &page.display_matrix(), glyphs),
         kind: Kind::Text {
             text,
             lines: lines.len(),
-            // Turned text is a stamp or an axis label, never a heading.
-            size: if turned { 0 } else { size },
+            size,
             bold,
         },
     })

@@ -950,3 +950,68 @@ fn left_column_joins_beside_a_right_one() {
     ];
     assert_eq!(export(&c.concat()).nodes, want);
 }
+
+/// Runs of text set one after the other from `(x, y)`: size, bold and text.
+fn runs(x: u32, y: u32, runs: &[(u32, bool, &str)]) -> String {
+    let show = |(size, bold, s): &(u32, bool, &str)| {
+        format!("/F{} {size} Tf ({s}) Tj ", 1 + u32::from(*bold))
+    };
+    let shown: String = runs.iter().map(show).collect();
+    format!("BT {x} {y} Td {shown}ET ")
+}
+
+#[test]
+fn title_with_a_small_note_mark_is_a_heading() {
+    let title = runs(50, 740, &[(14, false, "3 Investment"), (7, false, "7")]);
+    let out = export(&[title, body(50, 700, 6)].concat());
+    assert_eq!(out.nodes[0], h(1, "3 Investment7"));
+}
+
+#[test]
+fn title_in_small_capitals_is_a_heading() {
+    let title = [
+        (14, false, "2 R"),
+        (10, false, "ELATED "),
+        (14, false, "W"),
+        (10, false, "ORK"),
+    ];
+    let out = export(&[runs(50, 740, &title), body(50, 700, 6)].concat());
+    assert_eq!(out.nodes[0], h(1, "2 RELATED WORK"));
+}
+
+#[test]
+fn title_with_smaller_code_is_a_heading_apart_from_its_text() {
+    let title = [(10, true, "2.3 Attribute "), (8, true, "draw:text-areas")];
+    let out = export(&[runs(50, 712, &title), body(50, 700, 6)].concat());
+    assert_eq!(out.nodes[0], h(2, "2.3 Attribute draw:text-areas"));
+    assert_eq!(out.nodes.len(), 2, "{out:?}");
+}
+
+#[test]
+fn a_large_letter_alone_does_not_make_a_heading() {
+    let starts = [
+        [
+            (18, false, "T"),
+            (10, false, "he text goes on after its first letter"),
+        ],
+        [
+            (18, false, "G "),
+            (10, false, "get\\(\\), 82 group\\(\\), 85"),
+        ],
+        [
+            (18, false, "12 "),
+            (10, false, "Note that the text goes on"),
+        ],
+    ];
+    for start in starts {
+        let out = export(&[runs(50, 740, &start), body(50, 600, 6)].concat());
+        assert!(headings(&out).is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn title_after_a_small_letter_is_a_heading() {
+    let title = [(7, false, "a "), (18, false, "Large Title")];
+    let out = export(&[runs(50, 740, &title), body(50, 700, 6)].concat());
+    assert_eq!(out.nodes[0], h(1, "a Large Title"));
+}
