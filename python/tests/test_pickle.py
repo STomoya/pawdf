@@ -14,7 +14,6 @@ import pawdf
 from pawdf import _core, export, layout
 from tests.test_document import FONT_RES, _pdf
 from tests.test_encryption import _r5_pdf
-from tests.test_export import _CONTENT as HEADING
 from tests.test_export import two_pages
 
 if TYPE_CHECKING:
@@ -22,6 +21,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _SKIP = {'diagnostics'}
+_LINE = b'(and this line is a part of a text) Tj '
+CUT = b'Q BT /F1 10 Tf 50 650 Td ' + _LINE + b'/F1 24 Tf 0 -100 Td (Title) Tj /F1 10 Tf 0 -100 Td ' + _LINE + b'ET'
 T = TypeVar('T')
 
 
@@ -175,7 +176,7 @@ def _builders() -> dict[str, Callable[[], object]]:
         'Table': lambda: first(tables().tables),
         'Cell': lambda: first(first(tables().tables).cells),
         'Tables': tables,
-        'ExportPage': lambda: export.html(two_pages(b'Q ' + HEADING))[1],
+        'ExportPage': lambda: export.html(two_pages(CUT))[1],
         'Permissions': lambda: encryption().permissions,
         'Encryption': encryption,
     }

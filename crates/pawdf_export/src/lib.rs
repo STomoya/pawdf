@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod cut;
 mod draft;
 mod headings;
 mod html;
@@ -23,8 +24,8 @@ use draft::Draft;
 use headings::Headings;
 use tagged::Tree;
 
-pub use html::html;
-pub use markdown::markdown;
+pub use html::{html, html_start};
+pub use markdown::{markdown, markdown_start};
 pub use tree::{Cell, Node, PageExport, Table};
 
 /// Settings for [`page`] and [`document`].
@@ -88,11 +89,12 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
     }
     let removed = running::remove(&mut drafts);
     let headings = Headings::new(&mut drafts);
+    let halves = cut::first_halves(&drafts, &headings);
     // Shared by the pages, as one long heading can stay open over all of them.
     let mut open: Vec<(u8, Arc<str>)> = Vec::new();
-    let pages = drafts.into_iter().zip(removed);
+    let pages = drafts.into_iter().zip(removed).zip(halves);
     Ok(pages
-        .map(|(d, removed)| {
+        .map(|((d, removed), continues)| {
             let page = d.finish(&headings);
             let path = open.clone();
             for node in &page.nodes {
@@ -103,6 +105,7 @@ pub fn document(doc: &Document, options: &Options) -> Result<Vec<PageExport>, Er
             }
             PageExport {
                 path,
+                continues,
                 removed,
                 ..page
             }

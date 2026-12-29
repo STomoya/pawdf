@@ -286,6 +286,7 @@ mod tests {
                 x1: 50.,
                 y1: 0.,
             }),
+            ends: None,
             kind: Kind::Node(crate::Node::Paragraph {
                 text: String::new(),
             }),

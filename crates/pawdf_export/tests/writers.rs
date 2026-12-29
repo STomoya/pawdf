@@ -1,7 +1,7 @@
 mod common;
 
 use common::{cell, h, p, table};
-use pawdf_export::{Cell, Node, html, markdown};
+use pawdf_export::{Cell, Node, html, html_start, markdown, markdown_start};
 use pawdf_reader::Rect;
 
 #[test]
@@ -221,4 +221,25 @@ fn list_starts_at_its_first_number() {
         "<ol start=\"9\"><li>nine</li><li></li><li>eleven<p>more</p></li></ol>"
     );
     assert_eq!(markdown(&list), "9. nine\n10. \n11. eleven\n\n    more");
+}
+
+#[test]
+fn first_halves_are_escaped_as_paragraphs_are() {
+    for (half, rest) in [
+        ("a & \"b\" of ", "the text"),
+        ("use the <b> tag and ", "the </b> tag"),
+        ("a tag <script ", "src=x> goes on"),
+        ("a tag <", "script>x"),
+        ("a formula 1 < 2 or ", "3 > 2"),
+        ("1. is no item but ", "a text"),
+        ("# is no heading but ", "a text"),
+        ("設定は", "必要"),
+        ("", "a text"),
+    ] {
+        let whole = [p(&format!("{half}{rest}"))];
+        let rest = [p(rest)];
+        assert_eq!(markdown_start(half) + &markdown(&rest), markdown(&whole));
+        let inner = html(&rest).replacen("<p>", &format!("<p>{}", html_start(half)), 1);
+        assert_eq!(inner, html(&whole));
+    }
 }

@@ -9,6 +9,7 @@ use pawdf_layout::{Block, Layout, Line, Orientation};
 use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
 
 use crate::Error;
+use crate::cut::Ends;
 use crate::headings::{self, Headings, SetLine, Style};
 use crate::text::join_lines;
 use crate::tree::{Node, PageExport};
@@ -40,6 +41,8 @@ pub(crate) struct Item {
     /// In display space.
     pub bbox: Option<Rect>,
     pub kind: Kind,
+    /// Of a paragraph.
+    pub ends: Option<Ends>,
 }
 
 pub(crate) enum Kind {
@@ -70,7 +73,7 @@ pub(crate) fn sizes(content: &PageContent) -> Sizes {
     count_sizes(content.glyphs.iter().filter(|g| !g.hidden))
 }
 
-fn count_sizes<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Sizes {
+pub(crate) fn count_sizes<'a>(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Sizes {
     let mut out = Sizes::new();
     for g in glyphs {
         if let Some(s) = size(g) {
@@ -311,13 +314,23 @@ pub(crate) fn text_items(
         for line in lines.filter(|l| wrap::is_wide(l)) {
             add(&mut wide, &count_sizes(shown(line, content)));
         }
-        let mut found = Vec::new();
+        let all: Vec<&Line> = layout.blocks.iter().flat_map(|b| &b.lines).collect();
+        let (mut found, mut start) = (Vec::new(), 0);
         let blocks = layout.blocks.iter();
         let blocks = blocks.map(|b| b.lines.iter().map(set).collect()).collect();
         for mut lines in wrap::join(blocks, content, bold.is_some()) {
             headings::keep_sentences(&mut lines);
-            let parts = lines.chunk_by(same);
-            found.extend(parts.filter_map(|p| text_item(p, content, page, fonts, i > 0)));
+            for part in lines.chunk_by(same) {
+                let first = start;
+                start += part.len();
+                let Some(mut item) = text_item(part, content, page, fonts, i > 0) else {
+                    continue;
+                };
+                if let Kind::Text { main, .. } = item.kind {
+                    item.ends = Ends::new(&all, first, start - 1, main, content);
+                }
+                found.push(item);
+            }
         }
         insert_run(&mut items, found);
     }
@@ -325,7 +338,10 @@ pub(crate) fn text_items(
 }
 
 /// The line's glyphs that have a size, without spaces.
-fn shown<'a>(line: &'a Line, content: &'a PageContent) -> impl Iterator<Item = &'a Glyph> + Clone {
+pub(crate) fn shown<'a>(
+    line: &'a Line,
+    content: &'a PageContent,
+) -> impl Iterator<Item = &'a Glyph> + Clone {
     let glyphs = line.glyphs.iter().filter_map(|g| content.glyphs.get(*g));
     glyphs.filter(|g| size(g).is_some())
 }
@@ -380,6 +396,7 @@ fn text_item(
             main,
             bold,
         },
+        ends: None,
     })
 }
 
@@ -459,6 +476,7 @@ pub(crate) fn loose_images(content: &PageContent, page: &Page, taken: &[bool]) -
                     bbox,
                     alt: None,
                 }),
+                ends: None,
             })
         })
         .collect()
@@ -535,6 +553,7 @@ impl Draft {
         PageExport {
             nodes: nodes.collect(),
             path: Vec::new(),
+            continues: String::new(),
             removed: Vec::new(),
             diagnostics: self.diagnostics,
         }

@@ -1,17 +1,19 @@
 //! A page of a tagged PDF: blocks from the structure tree (§14.7, §14.8).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
-use pawdf_layout::Layout;
 use pawdf_layout::pdfminer::Params;
 use pawdf_layout::table::{self, Slot};
+use pawdf_layout::{Layout, Line};
 use pawdf_reader::{
     Diagnostic, MarkedContentRef, Page, PageContent, Path, Point, Rect, Segment, StructElement,
     StructKid, StructTree,
 };
 
 use crate::Error;
+use crate::cut::Ends;
 use crate::draft::{self, Draft, Item, Kind};
 use crate::text::{clean, first_number, is_bullet, join_lines, repeated_bullet, without_bullet};
 use crate::tree::{Cell, Node, Table};
@@ -280,6 +282,25 @@ enum Block {
         node: Node,
         bbox: Rect,
     },
+}
+
+/// The upright lines of all sets, and which are of each.
+struct Lines<'a> {
+    all: Vec<&'a Line>,
+    sets: Vec<Range<usize>>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(layouts: &'a [Vec<Layout>]) -> Self {
+        let (mut all, mut sets) = (Vec::new(), Vec::new());
+        for set in layouts {
+            let start = all.len();
+            let blocks = set.first().into_iter().flat_map(|l| &l.blocks);
+            all.extend(blocks.flat_map(|b| &b.lines));
+            sets.push(start..all.len());
+        }
+        Lines { all, sets }
+    }
 }
 
 struct TableCell {
@@ -680,14 +701,17 @@ impl Walk<'_> {
         let page = self.page;
         let diagnostics = &mut self.diagnostics;
         let layouts = draft::group(self.content, page, self.params, &self.sets, diagnostics)?;
-        let mut items: Vec<Item> = blocks
-            .into_iter()
-            .filter_map(|b| self.fill(b, &layouts))
-            .map(|(node, bbox)| Item {
+        let lines = Lines::new(&layouts);
+        let blocks = blocks.into_iter().filter_map(|b| {
+            let ends = self.ends(&b, &lines);
+            let (node, bbox) = self.fill(b, &layouts)?;
+            Some(Item {
                 bbox,
                 kind: Kind::Node(node),
+                ends,
             })
-            .collect();
+        });
+        let mut items: Vec<Item> = blocks.collect();
         for (g, consumed) in self.content.glyphs.iter_mut().zip(&self.consumed) {
             g.hidden |= consumed;
         }
@@ -714,6 +738,23 @@ impl Walk<'_> {
             bold: 0,
             diagnostics: self.diagnostics,
         })
+    }
+
+    /// The ends of a paragraph.
+    fn ends(&self, block: &Block, lines: &Lines) -> Option<Ends> {
+        let Block::Text { level: None, parts } = block else {
+            return None;
+        };
+        let at = |part: Option<&Part>| match part? {
+            Part::Set(i) => lines.sets.get(*i).filter(|r| !r.is_empty()),
+            Part::Text(_) => None,
+        };
+        let (first, last) = (at(parts.first())?.start, at(parts.last())?.end - 1);
+        let own = lines.all.get(first..=last).unwrap_or_default();
+        let size = draft::main_size(&draft::count_sizes(
+            own.iter().flat_map(|l| draft::shown(l, self.content)),
+        ));
+        Ends::new(&lines.all, first, last, size, self.content)
     }
 
     /// The finished node and its box; `None` when it has no content.

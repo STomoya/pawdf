@@ -13,18 +13,28 @@ pub fn markdown(nodes: &[Node]) -> String {
     blocks.join("\n\n")
 }
 
+/// Writes the first half of a paragraph, [`PageExport::continues`](crate::PageExport::continues),
+/// to put before the Markdown that starts with the rest of it.
+pub fn markdown_start(text: &str) -> String {
+    // The rest can go on with a tag that this opens, even right after the `<`.
+    let mut out = escape_tags(&format!("{text}a>"));
+    out.truncate(out.len().saturating_sub(2));
+    escape_start(out)
+}
+
+fn escape_start(text: String) -> String {
+    match block_start(&text) {
+        Some(at) => format!("{}\\{}", &text[..at], &text[at..]),
+        None => text,
+    }
+}
+
 fn node(n: &Node) -> String {
     match n {
         Node::Heading { level, text } => {
             format!("{} {}", "#".repeat(usize::from(*level)), escape_tags(text))
         }
-        Node::Paragraph { text } => {
-            let text = escape_tags(text);
-            match block_start(&text) {
-                Some(at) => format!("{}\\{}", &text[..at], &text[at..]),
-                None => text,
-            }
-        }
+        Node::Paragraph { text } => escape_start(escape_tags(text)),
         Node::List { start, items } => {
             let items: Vec<String> = items
                 .iter()

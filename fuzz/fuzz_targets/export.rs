@@ -4,7 +4,7 @@
 mod common;
 
 use libfuzzer_sys::fuzz_target;
-use pawdf_export::{Options, document, html, markdown};
+use pawdf_export::{Options, document, html, html_start, markdown, markdown_start};
 use pawdf_reader::Document;
 
 const CONTENT: &[u8] = b"/P <</MCID 0>> BDC BT /F1 24 Tf 50 740 Td (1. Title) Tj ET EMC \
@@ -33,6 +33,7 @@ fuzz_target!(|data: &[u8]| {
     {
         for page in pages {
             let _ = (html(&page.nodes), markdown(&page.nodes));
+            let _ = (html_start(&page.continues), markdown_start(&page.continues));
         }
     }
 });
