@@ -14,7 +14,7 @@ const SAME_SIZE: u32 = 1;
 
 /// What tells whether a paragraph goes on over a page break.
 pub(crate) struct Ends {
-    /// Of most of its characters, in half points.
+    /// Of most of its characters, in half points; 0 for turned text.
     size: u32,
     /// The width of its first word.
     word: Option<f64>,
@@ -52,6 +52,7 @@ pub(crate) fn first_halves(drafts: &[Draft], headings: &Headings) -> Vec<String>
             *sizes.entry(ends.size).or_default() += text.chars().count();
         }
     }
+    sizes.remove(&0);
     let body = main_size(&sizes);
     let pairs = drafts.windows(2);
     let halves = pairs.map(|p| match p {
@@ -63,7 +64,7 @@ pub(crate) fn first_halves(drafts: &[Draft], headings: &Headings) -> Vec<String>
 }
 
 fn first_half(before: &Draft, page: &Draft, headings: &Headings, body: u32) -> Option<String> {
-    let in_body = |ends: &&Ends| ends.size.abs_diff(body) <= SAME_SIZE;
+    let in_body = |ends: &&Ends| ends.size > 0 && ends.size.abs_diff(body) <= SAME_SIZE;
     let second = page.items.first()?;
     let text = paragraph(second, headings).filter(|t| !is_page_number(t))?;
     let word = second.ends.as_ref().filter(in_body)?.word?;

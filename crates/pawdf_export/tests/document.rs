@@ -1219,3 +1219,27 @@ fn tag_broken_at_a_soft_hyphen_stays_escaped() {
     let whole = markdown_start(&out[1].continues) + &markdown(&out[1].nodes);
     assert_eq!(whole, "a tag \\<script>x");
 }
+
+/// Full lines in type of `size`, going up the page from `x` on.
+fn sideways(size: u32, x: u32, lines: u32) -> String {
+    let line = |i| {
+        format!(
+            "BT /F1 1 Tf 0 {size} -{size} 0 {} 50 Tm ({LINE}) Tj ET ",
+            x + 12 * i
+        )
+    };
+    (0..lines).map(line).collect()
+}
+
+#[test]
+fn turned_text_does_not_set_the_size_of_cut_paragraphs() {
+    let rest = t(10, 50, 650, REST);
+    let out = continues(&[column(LINE), rest, sideways(10, 100, 12)]);
+    assert!(out[1].starts_with(LINE), "{out:?}");
+}
+
+#[test]
+fn turned_note_does_not_go_on() {
+    let first = [sideways(10, 100, 4), sideways(7, 400, 1)].concat();
+    assert_eq!(continues(&[first, sideways(10, 100, 4)]), ["", ""]);
+}
