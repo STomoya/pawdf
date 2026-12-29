@@ -14,6 +14,18 @@ a document whose headings are not numbered by section, it comes from the size. B
 font's name, so a font whose name does not say it is missed. A list step that is all bold also counts
 as a heading.
 
+``path`` tells the section a page starts in: the headings still open there. Going on from it with the
+page's own headings gives the section of any text::
+
+    for page in export.markdown(doc):
+        path = page.path
+        for line in page.text.splitlines():
+            if heading := re.match(r'(#{1,6}) (.*)', line):
+                level = len(heading[1])
+                path = [h for h in path if h[0] < level] + [(level, heading[2])]
+            elif line:
+                print(path, line)
+
 Pictures are referenced, not included. ``<img data-index="1">`` in HTML and
 ``![...](pawdf:image/1)`` in Markdown stand for ``page.content().images[1]``, which
 ``pawdf.image.to_pil`` turns into a Pillow image. A figure drawn without an image

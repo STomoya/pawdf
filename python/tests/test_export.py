@@ -54,6 +54,20 @@ def test_page_numbers_are_removed_from_documents_only() -> None:
     assert single.removed == []
 
 
+def two_pages(content: bytes = _CONTENT) -> pawdf.Document:
+    """Two pages with the same content."""
+    page = b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources ' + FONT_RES + b' >>'
+    return pawdf.Document(_pdf(content, FONT_RES, extra=(page,), kids=b'3 0 R 6 0 R'))
+
+
+def test_path() -> None:
+    """A document export tells the headings open where each page starts."""
+    doc = two_pages()
+    for whole in (export.html, export.markdown):
+        assert [page.path for page in whole(doc)] == [[], [(1, 'Big & bold')]]
+    assert export.markdown_page(doc[1]).path == []
+
+
 def test_diagnostics() -> None:
     """Recoveries made while reading the page are passed on."""
     assert export.html_page(_doc(b'Q')[0]).diagnostics[0].kind == 'unbalanced_restore'

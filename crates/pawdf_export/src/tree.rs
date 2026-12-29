@@ -1,5 +1,7 @@
 //! The document tree both writers walk.
 
+use std::sync::Arc;
+
 use pawdf_reader::{Diagnostic, Rect};
 
 /// One exported page.
@@ -7,6 +9,10 @@ use pawdf_reader::{Diagnostic, Rect};
 pub struct PageExport {
     /// The page's content in reading order.
     pub nodes: Vec<Node>,
+    /// The headings open where the page starts, outermost first: level and text. A heading closes
+    /// those of its level and deeper. Headings inside lists do not count. Always empty from
+    /// [`page`](crate::page), which knows no other page.
+    pub path: Vec<(u8, Arc<str>)>,
     /// Text dropped as a running header, footer or page number, in page order.
     pub removed: Vec<String>,
     /// Recoveries made while reading and analyzing the page.

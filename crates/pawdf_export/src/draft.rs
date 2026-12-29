@@ -534,6 +534,7 @@ impl Draft {
         });
         PageExport {
             nodes: nodes.collect(),
+            path: Vec::new(),
             removed: Vec::new(),
             diagnostics: self.diagnostics,
         }

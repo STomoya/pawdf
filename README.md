@@ -13,6 +13,10 @@ for page in export.markdown(pawdf.open('report.pdf')):
     print(page.text, page.removed)
 ```
 
+`page.path` holds the headings that are still open where the page starts, such as
+`[(1, '5 Training'), (2, '5.4 Regularization')]`, so that a search index knows what the text of each
+page is about. The module's docstring shows how to go on from it for text further down.
+
 Pictures are written as references, such as `![A cat](pawdf:image/0)` for
 `page.content().images[0]`. See the module's docstring for their form in HTML.
 
