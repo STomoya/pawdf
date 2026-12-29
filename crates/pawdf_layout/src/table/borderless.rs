@@ -79,8 +79,8 @@ pub fn borderless(
 ) -> Result<Tables, Error> {
     params.validate()?;
     let region = super::region(region)?;
-    let selected = Selected::new(content, media_box, rotate);
-    let words: Vec<_> = words(content, &selected, display, params)
+    let mut selected = Selected::new(content, media_box, rotate);
+    let words: Vec<_> = words(content, &mut selected, display, params)
         .into_iter()
         .filter(|(b, _)| super::finite(b) && region.is_none_or(|r| overlaps(b, &r)))
         .collect();

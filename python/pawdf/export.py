@@ -7,6 +7,10 @@ A tagged PDF's headings, lists, tables and figures come from its structure tree.
 tables are told by their ruling lines, and lists stay plain text. A list label stays in the text
 unless the list's own number or bullet stands for it.
 
+Words that the PDF draws after the rest of the page, as programs that make PDF from HTML can do with
+emphasised words and links, go back into their line. ``pawdf.layout`` keeps them apart, as pdfminer.six
+does. Smaller characters drawn that way, such as the 2 of a chemical formula, stay apart.
+
 On those other pages a heading is large text, or a bold line on its own. Its level comes from its
 section number (``3.2.1`` is level 3); without one, from the numbered headings that look like it, or
 if there are none or only a few stray ones, it is below that of larger headings. In

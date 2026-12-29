@@ -31,7 +31,7 @@ pub use tree::{Cell, Node, PageExport, Table};
 /// Settings for [`page`] and [`document`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
-    /// How glyphs are grouped into lines and blocks.
+    /// How glyphs are grouped into lines and blocks. [`Params::rejoin`] is always on here.
     pub params: Params,
 }
 
@@ -126,9 +126,13 @@ pub fn page(page: &Page, options: &Options) -> Result<PageExport, Error> {
 }
 
 fn draft(page: &Page, tree: &Tree, options: &Options) -> Result<Draft, Error> {
+    let params = Params {
+        rejoin: true,
+        ..options.params.clone()
+    };
     let mut content = page.content();
-    match tagged::draft(&mut content, tree, page, &options.params)? {
+    match tagged::draft(&mut content, tree, page, &params)? {
         Some(draft) => Ok(draft),
-        None => untagged::draft(content, page, &options.params),
+        None => untagged::draft(content, page, &params),
     }
 }
