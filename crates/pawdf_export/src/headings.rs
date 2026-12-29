@@ -63,7 +63,7 @@ impl Style {
 pub(crate) struct SetLine<'a> {
     pub line: &'a Line,
     pub style: Style,
-    /// Its main size.
+    /// Its [`title_size`](crate::draft).
     pub size: u32,
     /// Whether all of it is bold.
     pub bold: bool,
@@ -239,6 +239,7 @@ impl Headings {
             lines,
             size,
             bold,
+            ..
         } = kind
         else {
             return None;
@@ -412,6 +413,7 @@ impl Mark<'_> {
             lines,
             size,
             bold,
+            ..
         } = &item.kind
         else {
             return None;
@@ -569,6 +571,7 @@ fn clear_column_titles(items: &mut [Item], body: Body) {
                 lines,
                 size,
                 bold,
+                ..
             },
             Some(b),
         ) if *lines <= HEADING_LINES && body.is_bold_apart(*size, *bold) && has_letters(text) => {
@@ -607,6 +610,7 @@ mod tests {
                 text: text.into(),
                 lines: 1,
                 size: 20,
+                main: 20,
                 bold: true,
             },
         };

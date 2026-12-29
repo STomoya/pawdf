@@ -98,6 +98,15 @@ pub fn tb(size: u32, x: u32, y: u32, s: &str) -> String {
     t(size, x, y, s).replace("/F1", "/F2")
 }
 
+/// Runs of text set one after the other from `(x, y)`: size, bold and text.
+pub fn runs(x: u32, y: u32, runs: &[(u32, bool, &str)]) -> String {
+    let show = |(size, bold, s): &(u32, bool, &str)| {
+        format!("/F{} {size} Tf ({s}) Tj ", 1 + u32::from(*bold))
+    };
+    let shown: String = runs.iter().map(show).collect();
+    format!("BT {x} {y} Td {shown}ET ")
+}
+
 pub fn export(doc: &Document, page: usize) -> PageExport {
     pawdf_export::page(&doc.page(page).unwrap(), &Options::default()).unwrap()
 }

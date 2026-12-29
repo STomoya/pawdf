@@ -48,6 +48,8 @@ pub(crate) enum Kind {
         lines: usize,
         /// Its [`title_size`], in half points.
         size: u32,
+        /// That of most of its characters.
+        main: u32,
         bold: bool,
     },
     Node(Node),
@@ -94,16 +96,16 @@ pub(crate) fn main_size(sizes: &Sizes) -> u32 {
 /// Note marks, small capitals and code words are smaller than the title they are in.
 fn title_size<'a>(glyphs: impl Iterator<Item = &'a Glyph> + Clone, text: &str) -> u32 {
     let most = main_size(&count_sizes(glyphs.clone()));
-    let is_letter = |c: &char| c.is_alphabetic();
-    let mut letters = glyphs.filter(|g| g.text.chars().any(|c| is_letter(&c)));
+    let mut letters = glyphs.filter(|g| g.text.chars().any(char::is_alphabetic));
     let mut next_size = || letters.find_map(size);
     let Some(first) = next_size() else {
         return most;
     };
     // A drop cap or the letter over a part of an index, unless it starts small capitals.
     let alone = next_size().is_some_and(|next| next < first);
-    let capitals = text.chars().skip_while(|c| !is_letter(c)).nth(1);
-    if alone && !capitals.is_some_and(char::is_uppercase) {
+    let second = text.chars().skip_while(|c| !c.is_alphabetic()).nth(1);
+    let capitals = second.is_some_and(char::is_uppercase) && !text.contains(char::is_lowercase);
+    if alone && !capitals {
         most
     } else {
         most.max(first)
@@ -374,6 +376,7 @@ fn text_item(
             text,
             lines: lines.len(),
             size,
+            main: main_size(&count_sizes(shown())),
             bold,
         },
     })

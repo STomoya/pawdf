@@ -1,6 +1,6 @@
 mod common;
 
-use common::{cell, h, p, t, table, tb};
+use common::{cell, h, p, runs, t, table, tb};
 use pawdf_export::{Error, Node, Options, PageExport, html, markdown};
 use pawdf_reader::{DiagnosticKind, Rect};
 
@@ -951,15 +951,6 @@ fn left_column_joins_beside_a_right_one() {
     assert_eq!(export(&c.concat()).nodes, want);
 }
 
-/// Runs of text set one after the other from `(x, y)`: size, bold and text.
-fn runs(x: u32, y: u32, runs: &[(u32, bool, &str)]) -> String {
-    let show = |(size, bold, s): &(u32, bool, &str)| {
-        format!("/F{} {size} Tf ({s}) Tj ", 1 + u32::from(*bold))
-    };
-    let shown: String = runs.iter().map(show).collect();
-    format!("BT {x} {y} Td {shown}ET ")
-}
-
 #[test]
 fn title_with_a_small_note_mark_is_a_heading() {
     let title = runs(50, 740, &[(14, false, "3 Investment"), (7, false, "7")]);
@@ -1002,6 +993,7 @@ fn a_large_letter_alone_does_not_make_a_heading() {
             (18, false, "12 "),
             (10, false, "Note that the text goes on"),
         ],
+        [(18, false, "G "), (10, false, "GET, 82 GROUP, 85")],
     ];
     for start in starts {
         let out = export(&[runs(50, 740, &start), body(50, 600, 6)].concat());
@@ -1011,7 +1003,17 @@ fn a_large_letter_alone_does_not_make_a_heading() {
 
 #[test]
 fn title_after_a_small_letter_is_a_heading() {
-    let title = [(7, false, "a "), (18, false, "Large Title")];
+    let title = [(7, true, "a "), (18, true, "Large Title")];
     let out = export(&[runs(50, 740, &title), body(50, 700, 6)].concat());
     assert_eq!(out.nodes[0], h(1, "a Large Title"));
+}
+
+#[test]
+fn drop_cap_before_capitals_does_not_make_a_heading() {
+    let start = [
+        (24, false, "I"),
+        (10, false, "N THE early days of the web there were few"),
+    ];
+    let out = export(&[runs(50, 740, &start), body(50, 600, 6)].concat());
+    assert!(headings(&out).is_empty(), "{out:?}");
 }
