@@ -72,10 +72,11 @@ fn first_half(before: &Draft, page: &Draft, headings: &Headings, body: u32) -> O
             continue;
         }
         let half = paragraph(item, headings)?;
+        let ends = item.ends.as_ref()?;
         // Footnotes and captions.
-        let Some(ends) = item.ends.as_ref().filter(in_body) else {
+        if !in_body(&ends) {
             continue;
-        };
+        }
         if is_ended(half) || !goes_on(half, text) || ends.room.is_none_or(|room| word <= room) {
             return None;
         }
@@ -105,7 +106,9 @@ fn is_ended(text: &str) -> bool {
             )
     };
     let text = text.trim_end_matches(closing);
-    text.ends_with(['.', '!', '?', ':', ';', '…', '。', '！', '？', '：', '；'])
+    text.ends_with([
+        '.', '!', '?', ':', ';', '…', '。', '．', '｡', '！', '？', '：', '；',
+    ])
 }
 
 /// Whether `text` starts in the middle of a sentence.
@@ -113,5 +116,6 @@ fn goes_on(half: &str, text: &str) -> bool {
     let (Some(last), Some(first)) = (half.chars().next_back(), text.chars().next()) else {
         return false;
     };
-    first.is_lowercase() || joins_cjk(last, first)
+    // `２．` starts an item.
+    first.is_lowercase() || !first.is_numeric() && joins_cjk(last, first)
 }

@@ -13,9 +13,9 @@ pub struct PageExport {
     /// those of its level and deeper. Headings inside lists do not count. Always empty from
     /// [`page`](crate::page), which knows no other page.
     pub path: Vec<(u8, Arc<str>)>,
-    /// The first half of the paragraph the page starts with, when a page break cut it: this and the
-    /// page's text make the whole paragraph. A copy from the end of the page before, where the
-    /// text stays. Empty when the page starts with anything else, and always from
+    /// What the page before has of the paragraph this page starts with, when the page break cut it.
+    /// It goes right before that paragraph's text, so it lacks the hyphen of a broken word. A copy:
+    /// the text stays on the page before, where footnotes or a table can follow it. Empty when the page starts with anything else, and always from
     /// [`page`](crate::page).
     pub continues: String,
     /// Text dropped as a running header, footer or page number, in page order.

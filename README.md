@@ -18,7 +18,7 @@ for page in export.markdown(pawdf.open('report.pdf')):
 page is about. The module's docstring shows how to go on from it for text further down.
 
 `page.continues` holds the first half of a paragraph that was cut by the page break, so that
-`page.continues + page.text` starts with the whole one. The half also stays at the end of the page
+`page.continues + page.text` starts with the whole one. It is a copy: the half also stays on the page
 before.
 
 Pictures are written as references, such as `![A cat](pawdf:image/0)` for

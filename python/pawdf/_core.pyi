@@ -1063,10 +1063,11 @@ class ExportPage:
         """
     @property
     def continues(self) -> str:
-        """The first half of the paragraph the page starts with, when a page break cut it. ``continues`` and
-        ``text`` make the whole paragraph. It is a copy: the page before still ends with this text. Not
-        escaped. Empty when the page starts with anything else, and always from ``html_page`` and
-        ``markdown_page``. See ``pawdf.export``.
+        """What the page before has of the paragraph this page starts with, when the page break cut it. It
+        goes right before that paragraph's text, so it lacks the hyphen of a broken word. It is a copy:
+        the text stays on the page before, where footnotes or a table can follow it. Not escaped. Empty
+        when the page starts with anything else, and always from ``html_page`` and ``markdown_page``.
+        See ``pawdf.export``.
         """
     @property
     def removed(self) -> list[str]:

@@ -1160,3 +1160,54 @@ fn tagged_pages_tell_the_first_half_too() {
     let short = "this one is not so wide as it, and";
     assert_eq!(tagged_halves(short, ("Note", &note), REST), ["", ""]);
 }
+
+#[test]
+fn japanese_sentences_and_items_do_not_go_on() {
+    let line = |y: u32, s: &str| shown_as(s, &t(10, 50, y, LINE));
+    let out = |last: &str, first: &str| {
+        let before = [line(500, "機能を有効にするには"), line(488, last)].concat();
+        continues(&[before, line(650, first)]).pop().unwrap()
+    };
+    assert_ne!(out("当該", "設定が必要"), "");
+    for mark in [
+        "。", "．", "｡", "！", "？", "：", "；", "…", "。」", "。）", "。12",
+    ] {
+        assert_eq!(out(&format!("当該{mark}"), "設定が必要"), "", "{mark}");
+    }
+    assert_eq!(out("当該", "２．設定が必要"), "");
+    for mark in ["!", "?", ":", ";"] {
+        let ended = [column(&format!("{LINE}{mark}")), t(10, 50, 650, REST)];
+        assert_eq!(continues(&ended), ["", ""], "{mark}");
+    }
+}
+
+#[test]
+fn running_lines_do_not_part_the_halves() {
+    let page = |i: u32| {
+        let body = t(10, 50, 650, REST) + &column(LINE);
+        let number = t(10, 300, 20, &i.to_string());
+        t(10, 50, 770, "Annual Report") + &body + &number
+    };
+    let out = continues(&(1..5).map(page).collect::<Vec<_>>());
+    assert_eq!(out[0], "");
+    for half in &out[1..] {
+        assert!(half.ends_with(&format!("{LINE} ")), "{out:?}");
+    }
+}
+
+#[test]
+fn unknown_last_paragraph_ends_the_search() {
+    let contents = [
+        m(0, &column(LINE)) + &m(1, &t(10, 50, 300, "A last paragraph that is")),
+        m(0, &t(10, 50, 650, REST)),
+    ];
+    let ended = El("Span", "/Pg 10 0 R /ActualText (ended.)", vec![]);
+    let roots = vec![
+        El("P", "", vec![Mc(0, 0)]),
+        El("P", "", vec![Mc(0, 1), ended]),
+        El("P", "", vec![Mc(1, 0)]),
+    ];
+    let doc = common::tagged(&[&contents[0], &contents[1]], roots);
+    let out = export(&doc);
+    assert_eq!(out[1].continues, "", "{out:?}");
+}
