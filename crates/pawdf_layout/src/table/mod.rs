@@ -168,7 +168,7 @@ fn centres(content: &PageContent, display: &Matrix) -> Vec<Option<Point>> {
 /// Each word's glyphs and the union of their boxes in display space.
 fn words(
     content: &PageContent,
-    selected: &Selected,
+    selected: &mut Selected,
     display: &Matrix,
     params: &Params,
 ) -> Vec<(Rect, Vec<usize>)> {

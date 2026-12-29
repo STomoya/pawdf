@@ -4,7 +4,7 @@
 
 use std::cmp::Reverse;
 
-use pawdf_reader::{Matrix, PageContent, Rect, Rotation};
+use pawdf_reader::{Diagnostic, Matrix, PageContent, Rect, Rotation};
 
 use super::{Grid, GridCell, Tables, centres, finish, overlaps, placed, slot, union, whole, words};
 use crate::Error;
@@ -79,27 +79,29 @@ pub fn borderless(
 ) -> Result<Tables, Error> {
     params.validate()?;
     let region = super::region(region)?;
-    let selected = Selected::new(content, media_box, rotate);
-    let words: Vec<_> = words(content, &selected, display, params)
+    let mut selected = Selected::new(content, media_box, rotate);
+    let words: Vec<_> = words(content, &mut selected, display, params)
         .into_iter()
         .filter(|(b, _)| super::finite(b) && region.is_none_or(|r| overlaps(b, &r)))
         .collect();
     let boxes: Vec<Rect> = words.iter().map(|(b, _)| *b).collect();
-    let none = |diagnostics| {
+    let none = |selected: Selected, found: Option<Diagnostic>| {
+        let mut diagnostics = selected.into_diagnostics();
+        diagnostics.extend(found);
         Ok(Tables {
             tables: Vec::new(),
             diagnostics,
         })
     };
     let Some(cols) = columns(&boxes, align.min_words_vertical) else {
-        return none(vec![pdfminer::limit()]);
+        return none(selected, Some(pdfminer::limit()));
     };
     let rows = rows(&boxes, align.min_words_horizontal);
     let extent = match region {
         Some(r) => r,
         None => match cols.iter().copied().reduce(|a, b| union(&a, &b)) {
             Some(c) if rows.iter().any(|r| overlaps(r, &c)) => c,
-            _ => return none(Vec::new()),
+            _ => return none(selected, None),
         },
     };
     let col_right = cols.iter().map(|c| c.x1).fold(f64::NEG_INFINITY, f64::max);
@@ -146,10 +148,10 @@ pub fn borderless(
     let ys = compress((extent.y0, extent.y1), &ys, &used_y);
     let (ncols, nrows) = (xs.len() - 1, ys.len() - 1);
     if ncols.saturating_mul(nrows) > MAX_CELLS {
-        return none(vec![pdfminer::limit()]);
+        return none(selected, Some(pdfminer::limit()));
     }
     if region.is_none() && ncols == 1 {
-        return none(Vec::new());
+        return none(selected, None);
     }
     // Built directly rather than by `grid`, which would merge the equal bounds of a degenerate
     // region and leave a table with no rows or columns.

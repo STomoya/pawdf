@@ -14,6 +14,8 @@
 //!   `[612 792 0 0]`, whereas pdfminer keeps the corners as written, which can put every
 //!   glyph off its page.
 //!
+//! [`Params::rejoin`] adds a step before all this, which pdfminer does not have.
+//!
 //! A page that hits a work or block limit gets a simpler grouping or reading order and a
 //! `LayoutLimit` diagnostic. That result does not match pdfminer.
 //!
@@ -27,11 +29,14 @@
 //! The port is distributed under pdfminer.six's MIT license as well; see `LICENSE-pdfminer`
 //! in this crate.
 
+mod apart;
 mod blocks;
 mod input;
 mod lines;
 mod order;
 mod plane;
+
+use std::borrow::Cow;
 
 use pawdf_reader::{
     Diagnostic, DiagnosticKind, Location, Matrix, PageContent, Point, Rect, Rotation,
@@ -70,6 +75,9 @@ pub struct Params {
     pub boxes_flow: Option<f64>,
     /// Whether vertical lines are detected.
     pub detect_vertical: bool,
+    /// Whether words drawn apart from their line go back into it, which pdfminer does not do.
+    /// Programs that make PDF from HTML can draw emphasised words and links after all other text.
+    pub rejoin: bool,
 }
 
 impl Default for Params {
@@ -81,6 +89,7 @@ impl Default for Params {
             word_margin: 0.1,
             boxes_flow: Some(0.5),
             detect_vertical: false,
+            rejoin: false,
         }
     }
 }
@@ -213,8 +222,12 @@ impl<'a> Selected<'a> {
 
     /// The glyph indices of each word [`analyze`] would find, in no particular order, without
     /// building blocks, reading order or text.
-    pub(crate) fn words(&self, params: &Params) -> Vec<Vec<usize>> {
-        words(&self.chars, params)
+    pub(crate) fn words(&mut self, params: &Params) -> Vec<Vec<usize>> {
+        words(&self.chars, params, &mut self.diagnostics)
+    }
+
+    pub(crate) fn into_diagnostics(self) -> Vec<Diagnostic> {
+        self.diagnostics
     }
 
     /// As [`analyze_sets`].
@@ -245,7 +258,8 @@ impl<'a> Selected<'a> {
     }
 }
 
-fn words(chars: &[Char], params: &Params) -> Vec<Vec<usize>> {
+fn words(chars: &[Char], params: &Params, diagnostics: &mut Vec<Diagnostic>) -> Vec<Vec<usize>> {
+    let chars = &*ordered(chars, params, diagnostics);
     raw_lines(chars, params)
         .iter()
         .flat_map(|l| lines::word_runs(l, chars))
@@ -261,7 +275,27 @@ pub(crate) fn centre(display: &Matrix, b: &Rect) -> Point {
     })
 }
 
+/// The glyphs in the order that lines are built from.
+fn ordered<'a, 'c>(
+    chars: &'c [Char<'a>],
+    params: &Params,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Cow<'c, [Char<'a>]> {
+    if !params.rejoin {
+        return Cow::Borrowed(chars);
+    }
+    match apart::rejoin(chars, &mut Work::new(MAX_WORK)) {
+        Ok(Some(new)) => Cow::Owned(new),
+        Ok(None) => Cow::Borrowed(chars),
+        Err(OverBudget) => {
+            diagnostics.push(limit());
+            Cow::Borrowed(chars)
+        }
+    }
+}
+
 fn group(chars: &[Char], bound: Rect, params: &Params, mut diagnostics: Vec<Diagnostic>) -> Layout {
+    let chars = &*ordered(chars, params, &mut diagnostics);
     let lines = raw_lines(chars, params);
     let mut work = Work::new(MAX_WORK);
     // A lone line that can't exhaust the budget is a block of its own: most table cells, so
@@ -376,9 +410,12 @@ mod tests {
             ch("h", 9, 100., 49., 10.),
         ];
         chars.push(ch("i", 10, 0., 200., 10.));
-        for detect_vertical in [false, true] {
+        // Goes on after "e".
+        chars.push(ch("j", 11, 210., 200., 10.));
+        for (detect_vertical, rejoin) in [(false, false), (true, false), (false, true)] {
             let params = Params {
                 detect_vertical,
+                rejoin,
                 ..Params::default()
             };
             let mut want: Vec<Vec<usize>> = group(&chars, square(300.), &params, Vec::new())
@@ -388,11 +425,27 @@ mod tests {
                 .flat_map(|l| l.words)
                 .map(|w| w.glyphs)
                 .collect();
-            let mut got = words(&chars, &params);
+            let mut got = words(&chars, &params, &mut Vec::new());
             want.sort();
             got.sort();
             assert_eq!(got, want, "detect_vertical={detect_vertical}");
+            assert_eq!(got.contains(&vec![5, 11]), rejoin);
         }
+    }
+
+    #[test]
+    fn a_page_with_too_many_pieces_keeps_their_order() {
+        let rows = [ch("a", 0, 0., 20., 10.), ch("b", 0, 0., 0., 10.)];
+        let chars: Vec<Char> = rows.into_iter().cycle().take(6000).collect();
+        let on = Params {
+            rejoin: true,
+            ..Params::default()
+        };
+        let mut diagnostics = Vec::new();
+        assert_eq!(ordered(&chars, &on, &mut diagnostics).len(), 6000);
+        assert_eq!(diagnostics, [limit()]);
+        words(&chars, &on, &mut diagnostics);
+        assert_eq!(diagnostics.len(), 2);
     }
 
     #[test]

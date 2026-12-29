@@ -131,9 +131,9 @@ pub fn ruled(
         });
     }
     let centres = centres(content, display);
-    let selected = Selected::new(content, media_box, rotate);
+    let mut selected = Selected::new(content, media_box, rotate);
     let words = match region {
-        Some(_) => words(content, &selected, display, params),
+        Some(_) => words(content, &mut selected, display, params),
         None => Vec::new(),
     };
     let whole = whole(&words, region, centres.len());

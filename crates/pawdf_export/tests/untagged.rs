@@ -1,6 +1,7 @@
 mod common;
 
-use common::{cell, h, p, runs, t, table, tb};
+use common::K::{El, Mc};
+use common::{cell, h, m, p, runs, t, table, tb};
 use pawdf_export::{Error, Node, Options, PageExport, html, markdown};
 use pawdf_reader::{DiagnosticKind, Rect};
 
@@ -1024,4 +1025,48 @@ fn title_size_counts_letters_of_replaced_text() {
     let title = format!("BT 50 740 Td /F2 10 Tf {start} /F2 8 Tf (draw:text-areas) Tj ET ");
     let out = export(&[title, body(50, 700, 6)].concat());
     assert_eq!(out.nodes[0], h(2, "2.3 Attribute draw:text-areas"));
+}
+
+/// `before MUST after` at `(50, y)` and what is in `between`, with the bold word drawn after it.
+fn drawn_apart(y: u32, before: (&str, f64), after: &str, between: &str) -> [String; 2] {
+    // `MUST` is 2833 wide.
+    let line = format!(
+        "BT /F1 10 Tf 50 {y} Td [({}) -2833 ({after})] TJ ET ",
+        before.0
+    );
+    let word = format!("BT /F2 10 Tf {} {y} Td (MUST) Tj ET ", 50. + before.1);
+    [line + between, word]
+}
+
+const RECIPIENT: (&str, f64) = ("a recipient ", 48.91);
+
+#[test]
+fn word_drawn_after_the_page_goes_back_into_its_sentence() {
+    let rest = t(10, 50, 688, "process protocol elements of any length.");
+    let want = "a recipient MUST be able to parse and process protocol elements of any length.";
+    let c = drawn_apart(700, RECIPIENT, " be able to parse and", &rest).concat();
+    assert_eq!(export(&c).nodes, [p(want)]);
+
+    let [line, word] = drawn_apart(700, RECIPIENT, " be able to parse and", &rest);
+    let kids = vec![Mc(0, 0), El("Span", "", vec![Mc(0, 1)])];
+    let doc = common::tagged(&[&(m(0, &line) + &m(1, &word))], vec![El("P", "", kids)]);
+    assert_eq!(common::export(&doc, 0).nodes, [p(want)]);
+}
+
+#[test]
+fn word_drawn_after_the_page_goes_back_into_its_cell() {
+    let c = [
+        GRID,
+        &drawn_apart(431, ("a ", 8.34), " b", &t(10, 50, 422, "and so on")).concat(),
+        &t(10, 155, 425, "c"),
+        &t(10, 55, 405, "d"),
+        &t(10, 155, 405, "e"),
+    ];
+    let cells = vec![
+        cell(0, 0, "a MUST b and so on"),
+        cell(0, 1, "c"),
+        cell(1, 0, "d"),
+        cell(1, 1, "e"),
+    ];
+    assert_eq!(export(&c.concat()).nodes, [table(2, 2, cells)]);
 }

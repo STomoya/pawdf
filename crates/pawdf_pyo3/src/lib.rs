@@ -1774,6 +1774,7 @@ fn layout_pdfminer(
         word_margin,
         boxes_flow,
         detect_vertical,
+        rejoin: false,
     };
     let (read, result) = page.read(py, |p, content| {
         layout::pdfminer::analyze(content, p.media_box, p.rotate, &params)
@@ -1805,6 +1806,7 @@ fn layout_text_in_regions(
         word_margin,
         boxes_flow,
         detect_vertical,
+        rejoin: false,
     };
     let regions: Vec<_> = regions
         .into_iter()
@@ -1989,6 +1991,7 @@ fn layout_tables_tagged(
         word_margin,
         boxes_flow,
         detect_vertical,
+        rejoin: false,
     };
     let region = region.map(|(x0, y0, x1, y1)| r::Rect { x0, y0, x1, y1 });
     let tree = &tree.get().tree;
@@ -2035,6 +2038,7 @@ fn layout_tables_ruled(
         word_margin,
         boxes_flow,
         detect_vertical,
+        rejoin: false,
     };
     let ruling = layout::table::RuledParams {
         snap_tolerance,
@@ -2082,6 +2086,7 @@ fn layout_tables_borderless(
         word_margin,
         boxes_flow,
         detect_vertical,
+        rejoin: false,
     };
     let align = layout::table::BorderlessParams {
         min_words_vertical,

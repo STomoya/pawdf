@@ -370,3 +370,29 @@ fn boundary_crossed_by_one_spanning_row_is_kept() {
     };
     assert_eq!((t.rows, t.cols), (4, 3));
 }
+
+#[test]
+fn page_without_tables_keeps_its_diagnostics() {
+    let run = |glyphs, params: &Params| {
+        let align = BorderlessParams::default();
+        let c = page(glyphs);
+        let found = borderless(&c, MEDIA, Rotation::R0, &DISPLAY, None, &align, params).unwrap();
+        assert!(found.tables.is_empty());
+        let kinds = found.diagnostics.into_iter().map(|d| d.kind);
+        kinds.collect::<Vec<_>>()
+    };
+    let mut bad = glyph("x", 20., 30.);
+    bad.bbox.x1 = f64::NAN;
+    let kinds = run(vec![bad], &Params::default());
+    assert_eq!(kinds, [DiagnosticKind::BadGlyphBox]);
+
+    // More pieces of lines than there is work for.
+    let rows = [glyph("a", 20., 30.), glyph("b", 20., 90.)];
+    let glyphs: Vec<_> = rows.into_iter().cycle().take(6000).collect();
+    let rejoin = Params {
+        rejoin: true,
+        ..Params::default()
+    };
+    assert_eq!(run(glyphs.clone(), &Params::default()), []);
+    assert_eq!(run(glyphs, &rejoin), [DiagnosticKind::LayoutLimit]);
+}

@@ -18,7 +18,11 @@ fuzz_target!(|data: &[u8]| {
             detect_vertical: true,
             ..Params::default()
         };
-        for params in [Params::default(), vertical] {
+        let rejoin = Params {
+            rejoin: true,
+            ..Params::default()
+        };
+        for params in [Params::default(), vertical, rejoin] {
             let _ = analyze(&content, page.media_box(), page.rotate(), &params);
         }
     }
