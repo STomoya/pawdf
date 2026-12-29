@@ -99,6 +99,7 @@ pub(crate) fn rejoin<'a>(
         let along = overlap_in_height(a, b) && a.x1 < b.x0;
         if along && next[i].is_none() && !follows[i + 1] {
             next[i] = Some(i + 1);
+            follows[i + 1] = true;
         }
     }
     // Pieces in a circle have no first one, so each of them is tried as well.
@@ -117,7 +118,7 @@ pub(crate) fn rejoin<'a>(
             rows.push(row);
         }
     }
-    rows.sort_by_key(|row| row.iter().min().copied());
+    rows.sort_by_cached_key(|row| row.iter().min().copied());
     let order = rows.iter().flatten();
     Ok(Some(order.flat_map(|i| pieces[*i]).cloned().collect()))
 }
@@ -221,6 +222,18 @@ mod tests {
         let line = [at("it ", 0., 20.), at("be", 45., 20.), at("next", 0., 0.)];
         let pieces = [&line[..], &[at("MUST", 15., 20.)]].concat();
         assert_eq!(read(&pieces), "it MUSTbenext");
+    }
+
+    #[test]
+    fn line_drawn_backwards_in_pieces_comes_together() {
+        let pieces = [
+            at(" end", 60., 20.),
+            at("next", 0., 0.),
+            at("MUST", 20., 20.),
+            at("NOT", 45., 20.),
+            at("it ", 5., 20.),
+        ];
+        assert_eq!(read(&pieces), "it MUSTNOT endnext");
     }
 
     #[test]

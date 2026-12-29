@@ -226,6 +226,10 @@ impl<'a> Selected<'a> {
         words(&self.chars, params, &mut self.diagnostics)
     }
 
+    pub(crate) fn into_diagnostics(self) -> Vec<Diagnostic> {
+        self.diagnostics
+    }
+
     /// As [`analyze_sets`].
     pub(crate) fn sets(
         self,
