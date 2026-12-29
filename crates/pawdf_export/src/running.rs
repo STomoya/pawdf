@@ -77,7 +77,12 @@ fn clear_headers(drafts: &mut [Draft], body: u32) {
                 let pages = found.get(key);
                 pages.is_some_and(|pages| pages.binary_search(&page).is_ok())
             });
-            if repeats && let Kind::Text { bold, .. } = &mut i.kind {
+            if repeats
+                && let Kind::Text {
+                    size, main, bold, ..
+                } = &mut i.kind
+            {
+                *size = *main;
                 *bold = false;
             }
         }

@@ -1017,3 +1017,11 @@ fn drop_cap_before_capitals_does_not_make_a_heading() {
     let out = export(&[runs(50, 740, &start), body(50, 600, 6)].concat());
     assert!(headings(&out).is_empty(), "{out:?}");
 }
+
+#[test]
+fn title_size_counts_letters_of_replaced_text() {
+    let start = "/Span << /ActualText (2.3 Attribute ) >> BDC (2.3 Attribute ) Tj EMC";
+    let title = format!("BT 50 740 Td /F2 10 Tf {start} /F2 8 Tf (draw:text-areas) Tj ET ");
+    let out = export(&[title, body(50, 700, 6)].concat());
+    assert_eq!(out.nodes[0], h(2, "2.3 Attribute draw:text-areas"));
+}

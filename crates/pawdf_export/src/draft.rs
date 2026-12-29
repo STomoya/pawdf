@@ -96,13 +96,15 @@ pub(crate) fn main_size(sizes: &Sizes) -> u32 {
 /// Note marks, small capitals and code words are smaller than the title they are in.
 fn title_size<'a>(glyphs: impl Iterator<Item = &'a Glyph> + Clone, text: &str) -> u32 {
     let most = main_size(&count_sizes(glyphs.clone()));
-    let mut letters = glyphs.filter(|g| g.text.chars().any(char::is_alphabetic));
-    let mut next_size = || letters.find_map(size);
-    let Some(first) = next_size() else {
+    let mut letters = glyphs.flat_map(|g| {
+        let letters = g.text.chars().filter(|c| c.is_alphabetic());
+        letters.filter_map(|_| size(g))
+    });
+    let Some(first) = letters.next() else {
         return most;
     };
     // A drop cap or the letter over a part of an index, unless it starts small capitals.
-    let alone = next_size().is_some_and(|next| next < first);
+    let alone = letters.next().is_some_and(|next| next < first);
     let second = text.chars().skip_while(|c| !c.is_alphabetic()).nth(1);
     let capitals = second.is_some_and(char::is_uppercase) && !text.contains(char::is_lowercase);
     if alone && !capitals {
@@ -365,10 +367,9 @@ fn text_item(
     let shown = || lines.iter().flat_map(|l| shown(l.line, content));
     let bold = is_bold(shown(), bold);
     // Turned text is a stamp or an axis label, never a heading.
-    let size = if turned {
-        0
-    } else {
-        title_size(shown(), &text)
+    let (size, main) = match turned {
+        true => (0, 0),
+        false => (title_size(shown(), &text), main_size(&count_sizes(shown()))),
     };
     Some(Item {
         bbox: glyphs_box(content, &page.display_matrix(), glyphs),
@@ -376,7 +377,7 @@ fn text_item(
             text,
             lines: lines.len(),
             size,
-            main: main_size(&count_sizes(shown())),
+            main,
             bold,
         },
     })
