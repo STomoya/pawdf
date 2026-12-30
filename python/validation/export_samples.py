@@ -48,7 +48,8 @@ FOLDER = Path(__file__).parents[2] / 'local_scratch' / 'export_samples'
 MARK = re.compile(r'(?m)^<!-- page \d+ -->$')
 HEADING = re.compile(r'(?m)^(#{1,6}) (.*)')
 TABLE = re.compile(r'(?m)^\|[-|]+\|$|^<table')
-TAG = re.compile(r'(?<!\\)</?[a-z][^>]*>')
+# As the export writes them: a `<` of the text is only escaped when it could open a tag there.
+MARKUP = re.compile(r'(?<!\\)</?(?:table|t[rhd]|h[1-6]|p|[ou]l|li|img)(?: [a-z-]+="[^"]*")*>|\]\(pawdf:[^)]*\)')
 SECTION = re.compile(r'^\s*(?:(?:chapter|appendix|section|annex)\s+)?(?:\d+|[a-z])(?:\.\d+)*[.:]?\s+', re.IGNORECASE)
 CJK = '\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff'
 WORD = re.compile(rf'[{CJK}]|[^\W_{CJK}]+')
@@ -87,10 +88,13 @@ def fetch(folder: Path, samples: Iterable[Sample]) -> int:
     for s in samples:
         path = folder / f'{s.name}.pdf'
         if path.exists():
+            if _sha256(path.read_bytes()) != s.sha256:
+                print(f'{s.name}: {path} is not the listed file, delete it to download it again')
+                status = 1
             continue
         try:
             data = _download(s.url)
-        except (OSError, HTTPException) as e:
+        except (OSError, HTTPException, ValueError) as e:
             print(f'{s.name}: {e} ({s.url})')
             status = 1
             continue
@@ -103,27 +107,40 @@ def fetch(folder: Path, samples: Iterable[Sample]) -> int:
     return status
 
 
-def _key(title: str) -> str:
-    """A title without what a bookmark and its heading can differ in."""
-    text = SECTION.sub('', unicodedata.normalize('NFKC', html.unescape(title)))
-    return re.sub(r'[\W_]+', '', text).casefold()
+def _keys(title: str) -> tuple[str, str]:
+    """A title without case, spaces and punctuation, then also without its section number."""
+    text = unicodedata.normalize('NFKC', html.unescape(title))
+    whole, short = (re.sub(r'[\W_]+', '', t).casefold() for t in (text, SECTION.sub('', text)))
+    return whole, short or whole
 
 
 def _bookmarks(doc: pawdf.Document, text: str) -> dict[str, int]:
     """How many bookmarks are headings of `text`, and how often the levels go the same way."""
-    levels: dict[str, list[int]] = {}
-    for m in HEADING.finditer(text):
-        levels.setdefault(_key(m[2]), []).append(len(m[1]))
-    marks: list[tuple[str, int]] = []
+    levels = []
+    headings: dict[str, list[int]] = {}
+    for i, m in enumerate(HEADING.finditer(text)):
+        levels.append(len(m[1]))
+        for key in set(_keys(m[2])):
+            headings.setdefault(key, []).append(i)
+    marks: list[tuple[tuple[str, str], int]] = []
     todo = [(item, 1) for item in reversed(doc.outline().items)]
     while todo:
         item, level = todo.pop()
-        if key := _key(item.title):
-            marks.append((key, level))
+        if any(keys := _keys(item.title)):
+            marks.append((keys, level))
         todo.extend((child, level + 1) for child in reversed(item.children))
-    found = [(level, levels[key]) for key, level in marks if key in levels]
+    # Whole titles first: in "0.2.3 (2011)" the number is the title.
+    found: dict[int, tuple[str, int]] = {}
+    used: set[int] = set()
+    for n in (0, 1):
+        for i, (keys, _) in enumerate(marks):
+            free = [h for h in headings.get(keys[n], []) if h not in used] if i not in found else []
+            if free:
+                found[i] = keys[n], free[0]
+                used.add(free[0])
     # A title that occurs twice does not tell which heading is meant.
-    clear = [(level, headings[0]) for level, headings in found if len(headings) == 1]
+    times = Counter(key for keys, _ in marks for key in set(keys))
+    clear = [(marks[i][1], levels[h]) for i, (key, h) in sorted(found.items()) if times[key] == len(headings[key]) == 1]
     steps = [((b > a) - (b < a), (y > x) - (y < x)) for (a, x), (b, y) in pairwise(clear)]
     agree = sum(mark == heading for mark, heading in steps)
     return {'total': len(marks), 'found': len(found), 'steps': len(steps), 'agree': agree}
@@ -151,6 +168,9 @@ def save(folder: Path, pdfs: list[Path]) -> int:
     if len({p.stem for p in pdfs}) < len(pdfs):
         sys.exit('two PDFs have the same name')
     folder.mkdir(parents=True, exist_ok=True)
+    last = folder / 'summary.json'
+    for name in json.loads(last.read_text(encoding='utf-8')) if last.exists() else ():
+        (folder / f'{name}.md').unlink(missing_ok=True)
     summary: dict[str, Any] = {}
     for pdf in pdfs:
         try:
@@ -165,12 +185,12 @@ def save(folder: Path, pdfs: list[Path]) -> int:
             f'{pdf.stem}: pages {figures["pages"]}, bookmarks found {marks["found"]}/{marks["total"]}, '
             f'levels {marks["agree"]}/{marks["steps"]}, {figures["seconds"]:.2f} s'
         )
-    (folder / 'summary.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
+    last.write_text(json.dumps(summary, indent=1), encoding='utf-8')
     return int(any('error' in f for f in summary.values()))
 
 
 def _words(text: str) -> Counter[str]:
-    text = html.unescape(TAG.sub(' ', MARK.sub('', text)))
+    text = html.unescape(MARKUP.sub(' ', MARK.sub('', text)))
     return Counter(WORD.findall(unicodedata.normalize('NFKC', text)))
 
 
@@ -228,7 +248,8 @@ def compare(old: Path, new: Path) -> list[str]:
             continue
         errors = [f'{d} failed: {f["error"]}' for d, f in ((old, was[name]), (new, now[name])) if 'error' in f]
         if errors:
-            lines.append(f'{name}: {"; ".join(errors)}')
+            if was[name] != now[name]:
+                lines.append(f'{name}: {"; ".join(errors)}')
             continue
         seconds = [seconds[0] + was[name]['seconds'], seconds[1] + now[name]['seconds']]
         a, b = ((d / f'{name}.md').read_text(encoding='utf-8') for d in (old, new))

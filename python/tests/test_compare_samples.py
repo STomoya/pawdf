@@ -61,6 +61,21 @@ def test_save_goes_on_after_a_broken_pdf(tmp_path: Path) -> None:
     assert (out / 'good.md').exists()
     assert not (out / 'bad.md').exists()
     assert 'error' in json.loads((out / 'summary.json').read_text(encoding='utf-8'))['bad']
+    [total] = samples.compare(out, out)
+    assert total.startswith('0 of 2 files changed')
+
+
+def test_save_again_drops_the_last_export(tmp_path: Path) -> None:
+    """`diff -r` must not see files of an earlier run, and other files stay."""
+    a, b = tmp_path / 'a.pdf', tmp_path / 'b.pdf'
+    for pdf in (a, b):
+        pdf.write_bytes(_pdf(_BODY, FONT_RES))
+    out = tmp_path / 'out'
+    samples.save(out, [a, b])
+    (out / 'notes.md').write_text('mine', encoding='utf-8')
+    a.write_bytes(b'broken')
+    samples.save(out, [a])
+    assert sorted(p.name for p in out.iterdir()) == ['notes.md', 'summary.json']
 
 
 def test_save_refuses_two_files_of_one_name(tmp_path: Path) -> None:
@@ -86,6 +101,22 @@ def test_title_used_twice_does_not_tell_a_level(tmp_path: Path) -> None:
     out = _saved(tmp_path, 'x', _with_bookmarks(content, b'First', b'Notes'))
     figures = json.loads((out / 'summary.json').read_text(encoding='utf-8'))['x']
     assert figures['bookmarks'] == {'total': 2, 'found': 2, 'steps': 0, 'agree': 0}
+
+
+def test_heading_answers_for_one_bookmark(tmp_path: Path) -> None:
+    """Of several bookmarks with one title, only as many are found as there are headings."""
+    content = _title(b'First', 740, 24) + _title(b'9. Results', 700, 18) + _BODY
+    out = _saved(tmp_path, 'x', _with_bookmarks(content, b'First', b'4.4 Results', b'5.7 Results'))
+    figures = json.loads((out / 'summary.json').read_text(encoding='utf-8'))['x']
+    assert figures['bookmarks'] == {'total': 3, 'found': 2, 'steps': 0, 'agree': 0}
+
+
+def test_number_can_be_the_title(tmp_path: Path) -> None:
+    """A version is not a section number, though it looks like one."""
+    content = _title(b'3.9 0.2.3 (2011)', 740, 24) + _title(b'3.10 0.2.4 (2011)', 700, 24) + _BODY
+    out = _saved(tmp_path, 'x', _with_bookmarks(content, b'0.2.3 (2011)', b'0.2.4 (2011)'))
+    figures = json.loads((out / 'summary.json').read_text(encoding='utf-8'))['x']
+    assert (figures['bookmarks']['found'], figures['bookmarks']['steps']) == (2, 1)
 
 
 def _export(folder: Path, files: dict[str, list[str]], **figures: object) -> Path:
@@ -128,6 +159,19 @@ def test_compare_does_not_take_less_than_for_a_tag(tmp_path: Path) -> None:
     old = _export(tmp_path / 'old', {'a': [r'n < m and k > 3, \<b> too']})
     new = _export(tmp_path / 'new', {'a': ['n < m']})
     assert "lost 5 words: 'and', 'k', '3', 'b', 'too'" in samples.compare(old, new)[0]
+    row = '| a <b | {} | c > d |'.format
+    old = _export(tmp_path / 'old2', {'a': ['a <b', 'lost', 'c > d', row('gone')]})
+    new = _export(tmp_path / 'new2', {'a': ['a <b', '', 'c > d', row('')]})
+    assert "lost 2 words: 'lost', 'gone'" in samples.compare(old, new)[0]
+
+
+def test_compare_does_not_count_image_references(tmp_path: Path) -> None:
+    """The name the export gives an image is in no PDF; its description is."""
+    old = _export(tmp_path / 'old', {'a': ['text']})
+    figure = '<table><tr><td><img data-index="3" data-bbox="1 2 3 4" alt=""></td></tr></table>'
+    new = _export(tmp_path / 'new', {'a': [f'text ![a cat](pawdf:image/3) ![](pawdf:figure)\n{figure}']})
+    line = samples.compare(old, new)[0]
+    assert "gained 2 words: 'a', 'cat'" in line
 
 
 def test_compare_finds_changed_order(tmp_path: Path) -> None:
@@ -161,10 +205,14 @@ def test_compare_reports_a_new_failure(tmp_path: Path) -> None:
     assert samples.compare(old, new)[0] == f'a: {tmp_path / "new"} failed: boom'
 
 
-def test_fetch_keeps_only_the_listed_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_keeps_only_the_listed_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A download with another checksum, or none at all, leaves no file."""
     good = hashlib.sha256(b'good').hexdigest()
-    listed = [samples.Sample(n, f'https://example.org/{n}', good) for n in ('down', 'cut', 'changed', 'here', 'good')]
+    listed = [
+        samples.Sample(n, f'https://example.org/{n}', good) for n in ('down', 'cut', 'odd', 'changed', 'here', 'good')
+    ]
     (tmp_path / 'here.pdf').write_bytes(b'mine')
 
     def download(url: str) -> bytes:
@@ -174,12 +222,19 @@ def test_fetch_keeps_only_the_listed_bytes(tmp_path: Path, monkeypatch: pytest.M
         if url.endswith('cut'):
             part = b'go'
             raise IncompleteRead(part)
+        if url.endswith('odd'):
+            msg = 'Invalid IPv6 URL'
+            raise ValueError(msg)
         assert not url.endswith('here')
         return url.rsplit('/', 1)[1].encode()
 
     monkeypatch.setattr(samples, '_download', download)
     assert samples.fetch(tmp_path, listed) == 1
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == {'good.pdf': b'good', 'here.pdf': b'mine'}
+    assert samples.fetch(tmp_path, listed[-1:]) == 0
+    capsys.readouterr()
+    assert samples.fetch(tmp_path, [listed[4]]) == 1
+    assert 'here: ' in capsys.readouterr().out
 
 
 def test_list_is_well_formed() -> None:
