@@ -1262,3 +1262,20 @@ fn italic_titles_do_not_set_the_level_of_bold_ones() {
     ];
     assert_eq!(levels(&headed(&[&page])), at(&want));
 }
+
+#[test]
+fn large_italic_titles_share_a_level() {
+    let page = [
+        t(18, 50, 740, "1 Introduction"),
+        ti(14, 50, 660, "1.1 Aims"),
+        ti(14, 50, 580, "1.2 Methods"),
+        ti(14, 50, 500, "Summary"),
+    ];
+    let want = [
+        (1, "1 Introduction"),
+        (2, "1.1 Aims"),
+        (2, "1.2 Methods"),
+        (2, "Summary"),
+    ];
+    assert_eq!(levels(&headed(&[&page])), at(&want));
+}

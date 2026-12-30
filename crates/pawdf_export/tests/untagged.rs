@@ -1242,3 +1242,116 @@ fn italic_text_shows_where_columns_start() {
     let out = export(&[left.concat(), right.concat()].concat());
     assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
 }
+
+#[test]
+fn italic_text_is_not_cut_at_a_number() {
+    let first = "Theorem 3.4. Let X be a compact space and f the map given by Theorem";
+    let last = "2.1 and assume that the space X is connected";
+    let middle = "and that it is a map of all the points of the space as told in the";
+    for (step, lines) in [
+        (12, vec![first, last]),
+        (20, vec![first, last]),
+        (12, vec![first, middle, last]),
+    ] {
+        let text: String = (0..)
+            .zip(&lines)
+            .map(|(i, s)| ti(10, 50, 740 - step * i, s))
+            .collect();
+        let out = export(&[text, body(50, 600, 9)].concat());
+        assert_eq!(out.nodes[0], p(&lines.join(" ")), "{step}");
+    }
+}
+
+#[test]
+fn italic_line_in_an_upright_sentence_is_no_heading() {
+    let c = [
+        t(10, 50, 700, "The parts of it are listed in the"),
+        ti(10, 50, 688, "2.1 Software standard for the design"),
+        t(10, 50, 676, "of systems, which is out of print"),
+        body(50, 600, 9),
+    ];
+    assert_eq!(headings(&export(&c.concat())), Vec::<&Node>::new());
+}
+
+#[test]
+fn italic_title_stays_below_the_one_of_its_section() {
+    let c = [
+        ti(10, 50, 700, "4. Results"),
+        ti(10, 50, 688, "4.1. Event selection"),
+        body(50, 650, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "4.1. Event selection")]);
+}
+
+#[test]
+fn widely_spaced_italic_title_is_one_heading() {
+    let lines = [
+        "4.1. The selection of the events that are used in the search for the",
+        "background events",
+    ];
+    let c = [ti(10, 50, 740, lines[0]), ti(10, 50, 720, lines[1])].concat();
+    let out = export(&[c, body(50, 600, 9)].concat());
+    assert_eq!(headings(&out), [&h(2, &lines.join(" "))]);
+}
+
+#[test]
+fn large_number_joins_its_italic_title() {
+    let c = [
+        t(14, 50, 700, "2.1"),
+        ti(14, 100, 700, "Growth conditions"),
+        body(50, 650, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "2.1 Growth conditions")]);
+}
+
+#[test]
+fn italic_title_is_no_column_title() {
+    let c = [
+        tb(10, 50, 700, "Results"),
+        tb(10, 230, 700, "Methods"),
+        ti(10, 410, 700, "2.1 Data"),
+        body(50, 680, 9),
+        body(230, 680, 9),
+        body(410, 680, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out).len(), 3, "{out:?}");
+}
+
+#[test]
+fn italic_title_tight_below_a_paragraph_is_a_heading() {
+    let c = [
+        body(50, 724, 3),
+        ti(10, 50, 688, "4.1. Event selection"),
+        "BT /F1 10 Tf 50 676 Td (Events are chosen by hand) Tj ET ".to_owned(),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "4.1. Event selection")]);
+}
+
+#[test]
+fn large_italic_title_takes_its_next_line() {
+    let c = [
+        ti(14, 50, 700, "2.6 Boltzmann"),
+        ti(14, 74, 679, "Machines"),
+        body(50, 640, 9),
+    ];
+    let want = h(2, "2.6 Boltzmann Machines");
+    assert_eq!(headings(&export(&c.concat())), [&want]);
+}
+
+#[test]
+fn widely_spaced_italic_text_is_at_most_one_heading() {
+    let line = "everywhere in the space that is told in the text and is near to the edge";
+    let text: String = (0..6)
+        .map(|i| match i {
+            0 => ti(10, 50, 740, &format!("2.1 {line}")),
+            _ => ti(10, 50, 740 - 20 * i, line),
+        })
+        .collect();
+    let out = export(&[text, body(50, 580, 9), body(50, 400, 9)].concat());
+    assert_eq!(headings(&out).len(), 1, "{out:?}");
+}

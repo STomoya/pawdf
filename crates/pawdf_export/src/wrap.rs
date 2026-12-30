@@ -25,15 +25,26 @@ pub(crate) fn join<'a>(
     let lines: Vec<&Line> = blocks.iter().flatten().map(|l| l.line).collect();
     let mut out: Vec<Vec<SetLine>> = Vec::with_capacity(blocks.len());
     let mut start = 0_usize;
-    for block in blocks {
+    for mut block in blocks {
         let around = around(&lines, start);
         start += block.len();
-        let last = out.last().and_then(|b| b.last());
-        let joins = last.zip(block.first()).is_some_and(|(a, b)| {
-            a.continues(b, numbered)
-                && one_heading(out.last().map_or(&[], Vec::as_slice), &block)
-                && goes_on(a.line, b.line, around, content)
-        });
+        let before = out.last().map_or(&[][..], Vec::as_slice);
+        let mut joins = false;
+        if let (Some(a), Some(b)) = (before.last(), block.first_mut())
+            && goes_on(a.line, b.line, around, content)
+        {
+            let alone = (b.style, b.bold);
+            a.lead(b);
+            joins = a.continues(b, numbered) && one_heading(before, &block);
+            if let Some(b) = block.first_mut().filter(|_| !joins) {
+                (b.style, b.bold) = alone;
+            }
+        }
+        for i in 1..block.len() {
+            if let Some([a, b]) = block.get_mut(i - 1..=i) {
+                a.lead(b);
+            }
+        }
         match out.last_mut() {
             Some(before) if joins => before.extend(block),
             _ => out.push(block),

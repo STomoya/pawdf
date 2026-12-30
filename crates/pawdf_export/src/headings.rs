@@ -38,7 +38,7 @@ fn is_bold_size(size: u32, body: u32) -> bool {
 }
 
 /// How a line stands out from `body` text.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Style {
     Plain,
     Bold(u32),
@@ -91,6 +91,26 @@ impl SetLine<'_> {
         }
     }
 
+    /// Tells whether the `next` line of the same italic text is of a title: only the first line has
+    /// the number, and any line of a sentence can start with one.
+    pub(crate) fn lead(&self, next: &mut SetLine) {
+        let is_numbered = |l: &SetLine| section_depth(&l.line.text).is_some();
+        if !self.italic || !next.italic {
+            return;
+        }
+        match (self.style, next.style) {
+            (Style::Italic(size), Style::Plain) if size == next.size && !is_numbered(next) => {
+                next.style = self.style;
+                next.bold = true;
+            }
+            (Style::Plain, Style::Italic(_)) if !is_numbered(self) => {
+                next.style = Style::Plain;
+                next.bold = false;
+            }
+            _ => {}
+        }
+    }
+
     fn is_bold(&self) -> bool {
         matches!(self.style, Style::Bold(_) | Style::Italic(_))
     }
@@ -103,17 +123,6 @@ impl SetLine<'_> {
 /// Makes the bold lines of a block plain where they are a part of its text: too many for a
 /// heading, or the middle of a sentence.
 pub(crate) fn keep_sentences(lines: &mut [SetLine]) {
-    // Only the first line of an italic title has the number that tells it.
-    for i in 1..lines.len() {
-        if let Some([title, next]) = lines.get_mut(i - 1..=i)
-            && title.style == Style::Italic(next.size)
-            && next.italic
-            && section_depth(&next.line.text).is_none()
-        {
-            next.style = Style::Italic(next.size);
-            next.bold = true;
-        }
-    }
     // A number above its title goes with it.
     for i in 1..lines.len() {
         if let Some([number, title]) = lines.get_mut(i - 1..=i)
@@ -150,7 +159,8 @@ fn is_text(lines: &[SetLine], start: usize, end: usize) -> bool {
     if before.ends_bold || text.ends_with(['-', '\u{ad}', '\u{2010}']) {
         return true;
     }
-    let numbered = |l: &SetLine| l.is_number() || section_depth(&l.line.text).is_some();
+    let numbered =
+        |l: &SetLine| !l.italic && (l.is_number() || section_depth(&l.line.text).is_some());
     if lines.get(start).is_some_and(numbered) {
         return false;
     }
@@ -270,7 +280,10 @@ impl Headings {
         let stands_out = is_large(*size, self.body.size)
             || self.body.is_bold_apart(*size, *bold, *italic) && is_bold_heading(text);
         let is_heading = *lines <= HEADING_LINES && stands_out && has_word(text);
-        is_heading.then_some((text.as_str(), (*size, *bold, !(*bold && *italic))))
+        // Large text is a heading without being a title in italics.
+        let is_title = *bold && *italic;
+        let bold = *bold && !(is_title && is_large(*size, self.body.size));
+        is_heading.then_some((text.as_str(), (*size, bold, !(bold && is_title))))
     }
 }
 
@@ -403,7 +416,9 @@ fn goes_on(name: &str, at: usize) -> bool {
     else {
         return false;
     };
-    next.is_ascii_alphabetic() && last.is_ascii_uppercase() == next.is_ascii_uppercase()
+    last.is_ascii_alphabetic()
+        && next.is_ascii_alphabetic()
+        && last.is_ascii_uppercase() == next.is_ascii_uppercase()
 }
 
 /// Whether an italic line is a title and not a caption or a note: `4.1 Title`. A sentence can start
@@ -475,14 +490,15 @@ impl Mark<'_> {
         else {
             return None;
         };
-        let stands_out = is_large(*size, body.size) || body.is_bold_apart(*size, *bold, *italic);
+        let is_large = is_large(*size, body.size);
+        let stands_out = is_large || body.is_bold_apart(*size, *bold, *italic);
         let goes_on = body.is_bold_apart(*size, *italic, *italic);
         Some(Mark {
             text,
             lines: *lines,
             size: *size,
-            bold: *bold,
-            italic: *italic,
+            bold: *bold && !(is_large && *italic),
+            italic: *italic && !is_large,
             stands_out,
             bbox: item.bbox.filter(|_| stands_out || goes_on)?,
         })
@@ -641,7 +657,8 @@ fn clear_column_titles(items: &mut [Item], body: Body) {
             },
             Some(b),
         ) if *lines <= HEADING_LINES
-            && body.is_bold_apart(*size, *bold, *italic)
+            && !italic
+            && body.is_bold_apart(*size, *bold, false)
             && has_letters(text) =>
         {
             Some(((b.y0 + b.y1) / 2., (b.y1 - b.y0) / 2.))
@@ -740,6 +757,8 @@ mod tests {
             "SFTI1095",
             "ARIAL,ITALIC",
             "italic",
+            "Arial,italic",
+            "lato-italic",
         ] {
             assert!(is_italic_name(s), "{s}");
         }
