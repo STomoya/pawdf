@@ -12,8 +12,8 @@ pub fn page_num(i: usize) -> usize {
     10 + 2 * i
 }
 
-/// A document of 600 × 800 pages with these contents. Resources: Helvetica `/F1` and
-/// `/F2`, its bold, a 64 × 64 image `/Im1` and an 8 × 8 one `/Im2`. `catalog` is added to the catalog; `extra` holds
+/// A document of 600 × 800 pages with these contents. Resources: Helvetica `/F1`, its bold `/F2`,
+/// its italic `/F3` and its bold italic `/F4`, a 64 × 64 image `/Im1` and an 8 × 8 one `/Im2`. `catalog` is added to the catalog; `extra` holds
 /// objects from 100.
 pub fn doc(pages: &[&str], catalog: &str, extra: &[(u32, String)]) -> Document {
     build(0, |_| (600, 800), pages, catalog, extra)
@@ -66,6 +66,14 @@ fn build(
             6,
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec(),
         ),
+        (
+            7,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>".to_vec(),
+        ),
+        (
+            8,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique >>".to_vec(),
+        ),
         (4, image(64)),
         (5, image(8)),
     ];
@@ -76,7 +84,7 @@ fn build(
             n as u32,
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents {} 0 R /Resources \
-                 << /Font << /F1 3 0 R /F2 6 0 R >> /XObject << /Im1 4 0 R /Im2 5 0 R >> >> >>",
+                 << /Font << /F1 3 0 R /F2 6 0 R /F3 7 0 R /F4 8 0 R >> /XObject << /Im1 4 0 R /Im2 5 0 R >> >> >>",
                 n + 1
             )
             .into(),
@@ -96,6 +104,11 @@ pub fn t(size: u32, x: u32, y: u32, s: &str) -> String {
 /// As [`t`], in bold.
 pub fn tb(size: u32, x: u32, y: u32, s: &str) -> String {
     t(size, x, y, s).replace("/F1", "/F2")
+}
+
+/// As [`t`], in italics.
+pub fn ti(size: u32, x: u32, y: u32, s: &str) -> String {
+    t(size, x, y, s).replace("/F1", "/F3")
 }
 
 /// Runs of text set one after the other from `(x, y)`: size, bold and text.

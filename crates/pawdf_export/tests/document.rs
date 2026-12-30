@@ -1,7 +1,7 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{h, m, p, runs, t, tb};
+use common::{h, m, p, runs, t, tb, ti};
 use pawdf_export::{Node, Options, PageExport, markdown, markdown_start};
 use pawdf_reader::{DiagnosticKind, Document};
 
@@ -1242,4 +1242,23 @@ fn turned_text_does_not_set_the_size_of_cut_paragraphs() {
 fn turned_note_does_not_go_on() {
     let first = [sideways(10, 100, 4), sideways(7, 400, 1)].concat();
     assert_eq!(continues(&[first, sideways(10, 100, 4)]), ["", ""]);
+}
+
+#[test]
+fn italic_titles_do_not_set_the_level_of_bold_ones() {
+    let page = [
+        tb(10, 50, 740, "1. Introduction"),
+        ti(10, 50, 660, "1.1 Aims"),
+        ti(10, 50, 580, "1.2 Methods"),
+        ti(10, 50, 500, "1.3 Data"),
+        tb(10, 50, 420, "References"),
+    ];
+    let want = [
+        (1, "1. Introduction"),
+        (2, "1.1 Aims"),
+        (2, "1.2 Methods"),
+        (2, "1.3 Data"),
+        (1, "References"),
+    ];
+    assert_eq!(levels(&headed(&[&page])), at(&want));
 }

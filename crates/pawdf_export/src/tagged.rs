@@ -736,6 +736,7 @@ impl Walk<'_> {
             sizes: Default::default(),
             wide: Default::default(),
             bold: 0,
+            italic: 0,
             diagnostics: self.diagnostics,
         })
     }

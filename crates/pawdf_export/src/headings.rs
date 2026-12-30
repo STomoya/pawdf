@@ -42,17 +42,22 @@ fn is_bold_size(size: u32, body: u32) -> bool {
 pub(crate) enum Style {
     Plain,
     Bold(u32),
+    /// An italic title.
+    Italic(u32),
     Large(u32),
 }
 
 impl Style {
-    pub(crate) fn new(text: &str, size: u32, bold: bool, body: u32) -> Self {
+    pub(crate) fn new(text: &str, size: u32, bold: bool, italic: bool, body: u32) -> Self {
         // `28.4` is a table's value, but `7.4.10` waits for its title.
         let is_heading = || has_letters(text) || number_depth(text.trim()).is_some_and(|d| d > 2);
         if is_large(size, body) && has_word(text) {
             Style::Large(size)
         } else if bold && is_bold_size(size, body) && is_heading() {
-            Style::Bold(size)
+            match italic {
+                true => Style::Italic(size),
+                false => Style::Bold(size),
+            }
         } else {
             Style::Plain
         }
@@ -65,8 +70,10 @@ pub(crate) struct SetLine<'a> {
     pub style: Style,
     /// Its [`title_size`](crate::draft).
     pub size: u32,
-    /// Whether all of it is bold.
+    /// Whether all of it is bold, or an italic title.
     pub bold: bool,
+    /// Whether all of it is italic, and not bold.
+    pub italic: bool,
     /// Whether it starts, and ends, with some bold text and has other text too.
     pub starts_bold: bool,
     pub ends_bold: bool,
@@ -85,7 +92,7 @@ impl SetLine<'_> {
     }
 
     fn is_bold(&self) -> bool {
-        matches!(self.style, Style::Bold(_))
+        matches!(self.style, Style::Bold(_) | Style::Italic(_))
     }
 
     pub(crate) fn is_number(&self) -> bool {
@@ -96,6 +103,17 @@ impl SetLine<'_> {
 /// Makes the bold lines of a block plain where they are a part of its text: too many for a
 /// heading, or the middle of a sentence.
 pub(crate) fn keep_sentences(lines: &mut [SetLine]) {
+    // Only the first line of an italic title has the number that tells it.
+    for i in 1..lines.len() {
+        if let Some([title, next]) = lines.get_mut(i - 1..=i)
+            && title.style == Style::Italic(next.size)
+            && next.italic
+            && section_depth(&next.line.text).is_none()
+        {
+            next.style = Style::Italic(next.size);
+            next.bold = true;
+        }
+    }
     // A number above its title goes with it.
     for i in 1..lines.len() {
         if let Some([number, title]) = lines.get_mut(i - 1..=i)
@@ -143,8 +161,8 @@ fn is_text(lines: &[SetLine], start: usize, end: usize) -> bool {
     })
 }
 
-/// How a heading is set: its size, and whether it is bold.
-type Look = (u32, bool);
+/// How a heading is set: its size, whether it is bold, and whether it is no italic title.
+type Look = (u32, bool, bool);
 
 /// The text that headings stand out from.
 #[derive(Clone, Copy)]
@@ -153,11 +171,14 @@ struct Body {
     size: u32,
     /// Whether bold sets text apart: most characters are not.
     bold: bool,
+    /// As `bold`, for italics.
+    italic: bool,
 }
 
 impl Body {
-    fn is_bold_apart(&self, size: u32, bold: bool) -> bool {
-        self.bold && bold && !is_large(size, self.size) && is_bold_size(size, self.size)
+    fn is_bold_apart(&self, size: u32, bold: bool, italic: bool) -> bool {
+        let apart = if italic { self.italic } else { self.bold };
+        apart && bold && !is_large(size, self.size) && is_bold_size(size, self.size)
     }
 }
 
@@ -179,6 +200,7 @@ impl Headings {
             body: Body {
                 size: body(drafts),
                 bold: 2 * drafts.iter().map(|d| d.bold).sum::<usize>() <= all,
+                italic: 2 * drafts.iter().map(|d| d.italic).sum::<usize>() <= all,
             },
             numbered: false,
             levels: BTreeMap::new(),
@@ -239,15 +261,16 @@ impl Headings {
             lines,
             size,
             bold,
+            italic,
             ..
         } = kind
         else {
             return None;
         };
         let stands_out = is_large(*size, self.body.size)
-            || self.body.is_bold_apart(*size, *bold) && is_bold_heading(text);
+            || self.body.is_bold_apart(*size, *bold, *italic) && is_bold_heading(text);
         let is_heading = *lines <= HEADING_LINES && stands_out && has_word(text);
-        is_heading.then_some((text.as_str(), (*size, *bold)))
+        is_heading.then_some((text.as_str(), (*size, *bold, !(*bold && *italic))))
     }
 }
 
@@ -332,13 +355,35 @@ pub(crate) fn bold_fonts(content: &PageContent) -> Vec<bool> {
     fonts.map(|f| is_bold_name(&f.base_font)).collect()
 }
 
-/// By name, as `/FontWeight` is often missing and `/StemV` and `/Flags` often wrong.
-fn is_bold_name(name: &str) -> bool {
-    // A subset's tag (§9.9.2) could spell anything.
-    let name = match name.split_once('+') {
+/// Which of the page's fonts are italic.
+pub(crate) fn italic_fonts(content: &PageContent) -> Vec<bool> {
+    let fonts = content.fonts.iter();
+    fonts.map(|f| is_italic_name(&f.base_font)).collect()
+}
+
+/// A font's name without its subset's tag (§9.9.2), which could spell anything.
+fn untagged_name(name: &str) -> &str {
+    match name.split_once('+') {
         Some((tag, name)) if tag.len() == 6 => name,
         _ => name,
+    }
+}
+
+fn is_italic_name(name: &str) -> bool {
+    let name = untagged_name(name);
+    let lower = name.to_ascii_lowercase();
+    // `Digital` is not italic.
+    let starts = |w: &str| {
+        let mut found = lower.match_indices(w);
+        found.any(|(i, _)| i == 0 || !goes_on(name, i))
     };
+    ["ital", "obli", "slant"].iter().any(|w| starts(w))
+        || ["cmti", "sfti"].iter().any(|w| lower.starts_with(w))
+}
+
+/// By name, as `/FontWeight` is often missing and `/StemV` and `/Flags` often wrong.
+fn is_bold_name(name: &str) -> bool {
+    let name = untagged_name(name);
     let lower = name.to_ascii_lowercase();
     // `Medium`, `Academico` and `Blackadder` are not bold.
     let word = |w: &str| {
@@ -359,6 +404,14 @@ fn goes_on(name: &str, at: usize) -> bool {
         return false;
     };
     next.is_ascii_alphabetic() && last.is_ascii_uppercase() == next.is_ascii_uppercase()
+}
+
+/// Whether an italic line is a title and not a caption or a note: `4.1 Title`. A sentence can start
+/// with `1.` or `A.`.
+pub(crate) fn is_italic_title(text: &str) -> bool {
+    text.trim_start().starts_with(|c: char| c.is_ascii_digit())
+        && section_depth(text).is_some_and(|d| d > 1)
+        && has_letters(text)
 }
 
 /// How many parts a section number has.
@@ -403,6 +456,9 @@ struct Mark<'a> {
     lines: usize,
     size: u32,
     bold: bool,
+    italic: bool,
+    /// Whether it can be a heading, and not only the next line of an italic one.
+    stands_out: bool,
     bbox: Rect,
 }
 
@@ -413,18 +469,22 @@ impl Mark<'_> {
             lines,
             size,
             bold,
+            italic,
             ..
         } = &item.kind
         else {
             return None;
         };
-        let stands_out = is_large(*size, body.size) || body.is_bold_apart(*size, *bold);
+        let stands_out = is_large(*size, body.size) || body.is_bold_apart(*size, *bold, *italic);
+        let goes_on = body.is_bold_apart(*size, *italic, *italic);
         Some(Mark {
             text,
             lines: *lines,
             size: *size,
             bold: *bold,
-            bbox: item.bbox.filter(|_| stands_out)?,
+            italic: *italic,
+            stands_out,
+            bbox: item.bbox.filter(|_| stands_out || goes_on)?,
         })
     }
 
@@ -438,7 +498,8 @@ impl Mark<'_> {
 
     /// Whether `next`, without a number, could be a part of the same heading.
     fn takes(&self, next: &Mark) -> bool {
-        (self.size, self.bold) == (next.size, next.bold)
+        (self.size, self.italic) == (next.size, next.italic)
+            && (self.italic || self.bold == next.bold)
             && self.lines + next.lines <= HEADING_LINES + usize::from(self.is_label())
             && !next.is_numbered()
     }
@@ -501,7 +562,7 @@ fn left_edges(items: &[Option<Item>], body: Body) -> Vec<f64> {
     let texts = items
         .iter()
         .flatten()
-        .filter(|i| Mark::new(i, body).is_none());
+        .filter(|i| Mark::new(i, body).is_none_or(|m| !m.stands_out));
     let texts = texts.filter(|i| matches!(&i.kind, Kind::Text { text, .. } if has_letters(text)));
     let mut edges: Vec<f64> = texts.filter_map(|i| Some(i.bbox?.x0)).collect();
     edges.sort_by(f64::total_cmp);
@@ -516,7 +577,10 @@ fn next_part(
     at: usize,
     body: Body,
 ) -> Option<usize> {
-    let whole = Mark::new(items.get(at)?.as_ref()?, body).filter(Mark::is_numbered)?;
+    let whole = Mark::new(items.get(at)?.as_ref()?, body)?;
+    if !whole.stands_out || !whole.is_numbered() {
+        return None;
+    }
     let (top, reach) = match whole.is_label() {
         true => (whole.bbox.y0, (whole.bbox.y1 - whole.bbox.y0) / 2.),
         false => (whole.bbox.y1, whole.points() / 2.),
@@ -572,10 +636,14 @@ fn clear_column_titles(items: &mut [Item], body: Body) {
                 lines,
                 size,
                 bold,
+                italic,
                 ..
             },
             Some(b),
-        ) if *lines <= HEADING_LINES && body.is_bold_apart(*size, *bold) && has_letters(text) => {
+        ) if *lines <= HEADING_LINES
+            && body.is_bold_apart(*size, *bold, *italic)
+            && has_letters(text) =>
+        {
             Some(((b.y0 + b.y1) / 2., (b.y1 - b.y0) / 2.))
         }
         _ => None,
@@ -614,6 +682,7 @@ mod tests {
                 size: 20,
                 main: 20,
                 bold: true,
+                italic: false,
             },
         };
         let items = vec![item(20., "2"), item(40., "Results"), item(0., "1")];
@@ -622,6 +691,7 @@ mod tests {
             Body {
                 size: 20,
                 bold: true,
+                italic: true,
             },
         );
         let texts = joined.iter().map(|i| match &i.kind {
@@ -656,6 +726,33 @@ mod tests {
             "Helvetica",
         ] {
             assert!(!is_bold_name(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn italic_names() {
+        for s in [
+            "TimesNewRomanPS-ItalicMT",
+            "RNFXSD+NimbusRomNo9L-ReguItal",
+            "Helvetica-Oblique",
+            "NimbusRomNo9L-Regu-Slant_167",
+            "ABCDEF+CMTI10",
+            "SFTI1095",
+            "ARIAL,ITALIC",
+            "italic",
+        ] {
+            assert!(is_italic_name(s), "{s}");
+        }
+        for s in [
+            "Digital-7",
+            "DIGITAL",
+            "ITALIC+CMR10",
+            "TrajanCapitals",
+            "CMR10",
+            "",
+            "\u{e9}Helvetica",
+        ] {
+            assert!(!is_italic_name(s), "{s}");
         }
     }
 
