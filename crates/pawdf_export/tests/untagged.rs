@@ -1355,3 +1355,34 @@ fn widely_spaced_italic_text_is_at_most_one_heading() {
     let out = export(&[text, body(50, 580, 9), body(50, 400, 9)].concat());
     assert_eq!(headings(&out).len(), 1, "{out:?}");
 }
+
+#[test]
+fn italic_line_after_a_hyphen_is_no_heading() {
+    let c = [
+        tb(10, 50, 700, "The rules of the inter-"),
+        ti(10, 50, 688, "2.1 Selection of events"),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert!(out.nodes.contains(&p("2.1 Selection of events")), "{out:?}");
+}
+
+#[test]
+fn italic_title_does_not_take_a_block_too_long_for_it() {
+    let line = "everywhere in the space that is told in the text and is near to the edge";
+    let text: String = (0..3).map(|i| ti(10, 50, 681 - 12 * i, line)).collect();
+    let title = format!("4.1 {line}");
+    let out = export(&[ti(10, 50, 700, &title), text, body(50, 580, 20)].concat());
+    assert_eq!(headings(&out), [&h(2, &title)], "{out:?}");
+}
+
+#[test]
+fn italic_title_below_a_smaller_note_is_a_heading() {
+    let c = [
+        ti(9, 50, 700, "A note on the table above"),
+        ti(10, 50, 688, "4.1. Event selection"),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "4.1. Event selection")]);
+}

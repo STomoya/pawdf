@@ -29,21 +29,21 @@ pub(crate) fn join<'a>(
         let around = around(&lines, start);
         start += block.len();
         let before = out.last().map_or(&[][..], Vec::as_slice);
+        let alone: Vec<_> = block.iter().map(|l| (l.style, l.bold)).collect();
         let mut joins = false;
         if let (Some(a), Some(b)) = (before.last(), block.first_mut())
             && goes_on(a.line, b.line, around, content)
         {
-            let alone = (b.style, b.bold);
             a.lead(b);
-            joins = a.continues(b, numbered) && one_heading(before, &block);
-            if let Some(b) = block.first_mut().filter(|_| !joins) {
-                (b.style, b.bold) = alone;
-            }
+            joins = a.continues(b, numbered);
         }
-        for i in 1..block.len() {
-            if let Some([a, b]) = block.get_mut(i - 1..=i) {
-                a.lead(b);
+        SetLine::lead_all(&mut block);
+        joins = joins && one_heading(before, &block);
+        if !joins {
+            for (l, set) in block.iter_mut().zip(alone) {
+                (l.style, l.bold) = set;
             }
+            SetLine::lead_all(&mut block);
         }
         match out.last_mut() {
             Some(before) if joins => before.extend(block),

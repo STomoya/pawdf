@@ -103,11 +103,24 @@ impl SetLine<'_> {
                 next.style = self.style;
                 next.bold = true;
             }
-            (Style::Plain, Style::Italic(_)) if !is_numbered(self) => {
+            (Style::Plain, Style::Italic(size)) if size == self.size && !is_numbered(self) => {
                 next.style = Style::Plain;
                 next.bold = false;
             }
+            // Large on this page, but maybe not in the document.
+            (Style::Large(a), Style::Large(b)) if a == b && !is_numbered(self) => {
+                next.bold = false;
+            }
             _ => {}
+        }
+    }
+
+    /// Calls [`lead`](Self::lead) on each line of a block for the next one.
+    pub(crate) fn lead_all(lines: &mut [SetLine]) {
+        for i in 1..lines.len() {
+            if let Some([line, next]) = lines.get_mut(i - 1..=i) {
+                line.lead(next);
+            }
         }
     }
 
@@ -141,6 +154,7 @@ pub(crate) fn keep_sentences(lines: &mut [SetLine]) {
         if run > 0 && is_text(lines, start, start + run) {
             for l in lines.iter_mut().skip(start).take(run) {
                 l.style = Style::Plain;
+                l.bold = false;
             }
         }
         start += run.max(1);

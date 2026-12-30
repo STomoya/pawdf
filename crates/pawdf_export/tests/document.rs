@@ -1279,3 +1279,43 @@ fn large_italic_titles_share_a_level() {
     ];
     assert_eq!(levels(&headed(&[&page])), at(&want));
 }
+
+/// A page of small text below these lines, in a document of larger text.
+fn among_small_text(lines: [String; 2]) -> Document {
+    let small: String = (0..12)
+        .map(|i| t(8, 50, 500 - 10 * i, "a line of small text on this page"))
+        .collect();
+    let text: String = (0..40)
+        .map(|i| t(10, 50, 740 - 12 * i, "a line of plain body text"))
+        .collect();
+    pages(&[lines.concat() + &small, text.clone(), text])
+}
+
+#[test]
+fn italic_sentence_among_small_text_is_no_heading() {
+    let doc = among_small_text([
+        ti(
+            10,
+            50,
+            700,
+            "Theorem 3.4. Let f be the map given by Theorem",
+        ),
+        ti(10, 50, 688, "2.1 and assume that the space X is connected"),
+    ]);
+    assert_eq!(levels(&doc), at(&[]));
+}
+
+#[test]
+fn italic_title_among_small_text_is_a_heading() {
+    for before in [
+        ti(10, 50, 700, "2. Results"),
+        ti(11, 50, 700, "A note on the text"),
+    ] {
+        let doc = among_small_text([before, ti(10, 50, 688, "2.1 Event selection")]);
+        let found = levels(&doc);
+        assert!(
+            found.iter().any(|(_, s)| s == "2.1 Event selection"),
+            "{found:?}"
+        );
+    }
+}
