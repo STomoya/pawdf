@@ -196,7 +196,8 @@ pub fn analyze_sets(
     params: &Params,
 ) -> Result<(Vec<Layout>, Vec<Diagnostic>), Error> {
     params.validate()?;
-    Ok(Selected::new(content, media_box, rotate).sets(sets, params))
+    let selected = Selected::new(content, media_box, rotate);
+    Ok((selected.sets(sets, params), selected.into_diagnostics()))
 }
 
 /// A page's selected glyphs, so that table detection selects them only once.
@@ -231,19 +232,14 @@ impl<'a> Selected<'a> {
     }
 
     /// As [`analyze_sets`].
-    pub(crate) fn sets(
-        self,
-        sets: &[Vec<usize>],
-        params: &Params,
-    ) -> (Vec<Layout>, Vec<Diagnostic>) {
+    pub(crate) fn sets(&self, sets: &[Vec<usize>], params: &Params) -> Vec<Layout> {
         let mut at = vec![None; self.glyphs];
         for (i, c) in self.chars.iter().enumerate() {
             at[c.glyph] = Some(i);
         }
         let mut idx: Vec<usize> = Vec::new();
         let mut inside = Vec::new();
-        let layouts = sets
-            .iter()
+        sets.iter()
             .map(|set| {
                 idx.clear();
                 idx.extend(set.iter().filter_map(|&g| *at.get(g)?));
@@ -253,8 +249,7 @@ impl<'a> Selected<'a> {
                 inside.extend(idx.iter().map(|&i| self.chars[i].clone()));
                 group(&inside, self.bound, params, Vec::new())
             })
-            .collect();
-        (layouts, self.diagnostics)
+            .collect()
     }
 }
 

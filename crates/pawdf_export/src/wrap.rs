@@ -11,8 +11,6 @@ use crate::text::{is_cjk, is_page_number};
 const LINE_GAP: f64 = 1.;
 /// How much the heights of such lines differ at most.
 const SAME_HEIGHT: f64 = 0.15;
-/// A line narrower than this many line heights is a table's cell or a chart's label.
-const MIN_WIDTH: f64 = 10.;
 /// The width of a space, in line heights.
 const SPACE: f64 = 0.2;
 /// How many lines before and after one are looked at for the edge of its column.
@@ -66,12 +64,6 @@ fn one_heading(before: &[SetLine], after: &[SetLine]) -> bool {
     a.style == b.style && !b.is_number() && lines <= HEADING_LINES
 }
 
-/// Whether the line is of a text, not a cell or a label.
-pub(crate) fn is_wide(line: &Line) -> bool {
-    let b = line.bbox;
-    b.x1 - b.x0 >= MIN_WIDTH * (b.y1 - b.y0)
-}
-
 /// Whether `a` was wrapped and goes on in `b`: the first word of `b` would not have fitted in the
 /// column.
 fn goes_on(a: &Line, b: &Line, around: &[&Line], content: &PageContent) -> bool {
@@ -101,7 +93,7 @@ fn in_column(line: &Line, other: &Line) -> bool {
 /// How wide a word the line had room for in its column, below 0 for none; `None` when it is not
 /// of a text.
 pub(crate) fn room(line: &Line, around: &[&Line]) -> Option<f64> {
-    if line.orientation != Orientation::Horizontal || !is_wide(line) || has_leader(&line.text) {
+    if line.orientation != Orientation::Horizontal || !line.is_wide() || has_leader(&line.text) {
         return None;
     }
     let ends = around.iter().filter(|l| in_column(line, l));

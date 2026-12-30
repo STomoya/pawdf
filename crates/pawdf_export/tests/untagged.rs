@@ -1070,3 +1070,41 @@ fn word_drawn_after_the_page_goes_back_into_its_cell() {
     ];
     assert_eq!(export(&c.concat()).nodes, [table(2, 2, cells)]);
 }
+
+/// A table with lines above and below its titles and at its end, the second row's middle cell empty.
+fn open_table() -> String {
+    let rule = |y| format!("50 {y} m 350 {y} l S ");
+    let row = |y, texts: [&str; 3]| -> String {
+        let cells = texts.iter().zip([55, 155, 255]);
+        cells.map(|(s, x)| t(10, x, y, s)).collect()
+    };
+    [
+        [440, 420, 370].map(rule).concat(),
+        row(425, ["Name", "Size", "Rate"]),
+        row(405, ["one", "125", "6.0"]),
+        row(390, ["two", "", "3.0"]),
+        row(375, ["three", "760", "2.5"]),
+    ]
+    .concat()
+}
+
+#[test]
+fn table_with_horizontal_lines_only_replaces_its_text() {
+    let c = [
+        t(10, 50, 460, "Above"),
+        open_table(),
+        t(10, 50, 340, "Below"),
+    ];
+    let texts = [
+        ["Name", "Size", "Rate"],
+        ["one", "125", "6.0"],
+        ["two", "", "3.0"],
+        ["three", "760", "2.5"],
+    ];
+    let cells = texts.iter().enumerate();
+    let cells = cells.flat_map(|(r, row)| (0..3).map(move |c| cell(r, c, row[c])));
+    assert_eq!(
+        export(&c.concat()).nodes,
+        [p("Above"), table(4, 3, cells.collect()), p("Below")]
+    );
+}

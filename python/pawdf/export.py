@@ -4,7 +4,7 @@ r"""Export to HTML or Markdown, for feeding text to other programs such as a sea
 footers and page numbers. ``html_page`` and ``markdown_page`` export one page as it is.
 
 A tagged PDF's headings, lists, tables and figures come from its structure tree. On other pages,
-tables are told by their ruling lines, and lists stay plain text. A list label stays in the text
+tables are those of ``pawdf.layout.tables_ruled``, and lists stay plain text. A list label stays in the text
 unless the list's own number or bullet stands for it.
 
 Words that the PDF draws after the rest of the page, as programs that make PDF from HTML can do with

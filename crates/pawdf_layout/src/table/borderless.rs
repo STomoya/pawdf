@@ -183,7 +183,10 @@ pub fn borderless(
         ys,
         cells,
     };
-    Ok(finish(selected, vec![grid], &sets, params))
+    Ok(Tables {
+        tables: finish(&selected, vec![grid], &sets, params),
+        diagnostics: selected.into_diagnostics(),
+    })
 }
 
 /// Indices into `v`, grouped where each value is within [`ALIGN_TOLERANCE`] of the one before

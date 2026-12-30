@@ -62,15 +62,6 @@ fn ruled_tables(
         let texts: Vec<String> = texts.by_ref().take(t.cells.len()).collect();
         let glyphs = t.cells.iter().flat_map(|c| draft::layout_glyphs(&c.layout));
         let glyphs: Vec<usize> = glyphs.collect();
-        let taken = |g: &usize| content.glyphs.get(*g).is_none_or(|g| g.hidden);
-        // A frame or a chart's axes also cross; plain paragraphs lose less than a false table.
-        if t.rows < 2
-            || t.cols < 2
-            || mostly_turned(&glyphs, content, page)
-            || glyphs.iter().any(taken)
-        {
-            continue;
-        }
         if texts.iter().all(String::is_empty) {
             continue;
         }
@@ -102,12 +93,4 @@ fn ruled_tables(
         });
     }
     Ok(items)
-}
-
-/// Whether most of the text is turned, as the labels of a chart's grid are.
-fn mostly_turned(glyphs: &[usize], content: &PageContent, page: &Page) -> bool {
-    let glyphs = glyphs.iter().filter_map(|g| content.glyphs.get(*g));
-    let shown: Vec<_> = glyphs.filter(|g| !g.text.trim().is_empty()).collect();
-    let turned = shown.iter().filter(|g| draft::is_turned(g, page)).count();
-    2 * turned > shown.len()
 }

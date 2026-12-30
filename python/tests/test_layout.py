@@ -210,6 +210,28 @@ def test_tables_ruled() -> None:
         pawdf.layout.tables_ruled(page, snap_tolerance=-1)
 
 
+@pytest.mark.parametrize('rotate', [0, 90])
+def test_export_writes_the_ruled_tables(rotate: int) -> None:
+    """A table with horizontal lines only is found, and the export has the same cells."""
+    rules = b' '.join(b'10 %d m 290 %d l' % (y, y) for y in (790, 770, 710))
+    rows = [(776, b'ABC'), (756, b'abc'), (741, b'd f'), (726, b'ghi')]
+    text = b' '.join(
+        b'BT /F1 10 Tf %d %d Td (%c) Tj ET' % (20 + 100 * i, y, c)
+        for y, row in rows
+        for i, c in enumerate(row)
+        if c != ord(' ')
+    )
+    turn = b'0 1 -1 0 812 0 cm ' if rotate else b''
+    page = _page(turn + rules + b' S ' + text, rotate)
+    [table] = pawdf.layout.tables_ruled(page).tables
+    assert (table.rows, table.cols) == (4, 3)
+    found = [(c.row, c.col, ''.join(b.text for b in c.layout.blocks).strip()) for c in table.cells]
+    assert (2, 1, '') in found
+    lines = [[t for r, _, t in found if r == row] for row in range(4)]
+    markdown = pawdf.export.markdown_page(page).text
+    assert [f'| {" | ".join(line)} |' for line in lines] == markdown.splitlines()[2:]
+
+
 def test_page_content_matches_page() -> None:
     """Every function gives the same result for a page and for the content read from it."""
     rules = b' '.join(
