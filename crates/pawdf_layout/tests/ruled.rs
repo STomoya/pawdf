@@ -1018,3 +1018,48 @@ fn text_inside_many_lines_hits_the_work_limit() {
     let kinds: Vec<_> = got.diagnostics.iter().map(|d| d.kind).collect();
     assert_eq!(kinds, [DiagnosticKind::LayoutLimit]);
 }
+
+#[test]
+fn header_with_many_rows_does_not_hide_columns() {
+    let header = [
+        [row("M", 15.), word("overtwocolumns", 120., 15.)].concat(),
+        row("ABC", 30.),
+        row("DEF", 45.),
+    ];
+    let body = |ys: [f64; 3]| [row("abc", ys[0]), row("def", ys[1]), row("ghi", ys[2])].concat();
+    let one_strip = (vec![10., 60., 110.], body([65., 80., 95.]));
+    let line_under_each = (vec![10., 60., 80., 100., 120.], body([65., 85., 105.]));
+    for (ys, body) in [one_strip, line_under_each] {
+        let text = [header.concat(), body].concat();
+        let got = tables(&page(rules(&ys), text), None);
+        assert_eq!((got[0].rows, got[0].cols), (6, 3), "{ys:?}");
+        assert_eq!(got[0].cells[1].col_span, 2, "{ys:?}");
+    }
+}
+
+#[test]
+fn row_across_columns_below_the_body_spans_them() {
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+        [row("T", 95.), word("overtwocolumns", 120., 95.)].concat(),
+    ];
+    let got = tables(&page(rules(&[10., 30., 90., 110.]), text.concat()), None);
+    assert_eq!((got[0].rows, got[0].cols), (5, 3));
+    assert_eq!(got[0].cells[13].col_span, 2);
+}
+
+#[test]
+fn one_short_row_does_not_decide_the_columns() {
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 55.),
+        row(" hi", 75.),
+    ];
+    let c = page(rules(&[10., 30., 50., 70., 90.]), text.concat());
+    let got = tables(&c, None);
+    assert_eq!((got[0].rows, got[0].cols), (4, 3));
+}

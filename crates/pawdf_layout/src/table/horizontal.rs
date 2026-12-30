@@ -205,10 +205,15 @@ fn table(
         .map(Iterator::collect)
         .collect();
     let Some(rows) = rows else { return Ok(None) };
-    let most = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let gaps = match rows.iter().find(|r| most > 2 && r.len() == most) {
-        Some(body) => gaps(body.iter(), gap),
-        None => gaps(rows.iter().flatten().skip(1), gap),
+    let Some((first, below)) = rows.split_first() else {
+        return Ok(None);
+    };
+    // A title over several columns hides the gaps between them, so a header does not decide.
+    let largest = below.iter().max_by_key(|r| r.len());
+    let gaps = match largest {
+        _ if 2 * first.len() > count => gaps(first.iter(), gap),
+        Some(body) if body.len() > 2 => gaps(body.iter(), gap),
+        _ => gaps(below.iter().flatten(), gap),
     };
     let cols = gaps.len() + 1;
     if cols < 3 {

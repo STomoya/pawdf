@@ -954,7 +954,7 @@ def layout_tables_ruled(
 
     Without a ``region``, a table drawn with horizontal lines only is found as well: three lines or
     more of the same width, with text between them in three columns or more. Its columns are the
-    vertical gaps that no text of its largest part crosses; text that runs across one, as a title
+    vertical gaps that no text of its largest part below the header crosses; text that runs across one, as a title
     over several columns does, gets a span. Lines of text side by side are a row, so a cell whose
     text wraps takes several. Where the columns are not clear, there is no table.
 
