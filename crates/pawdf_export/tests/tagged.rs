@@ -400,3 +400,22 @@ fn drawn_cell_keeps_its_actual_text_and_a_list_its_labels() {
         "<table><tr><td>Yes</td><td>1. step</td><td>3 kg</td></tr></table>"
     );
 }
+
+#[test]
+fn lines_do_not_make_a_table_of_tagged_text() {
+    let rows = [
+        (690, "a", "b", "c"),
+        (670, "d", "e", "f"),
+        (655, "g", "h", "i"),
+    ];
+    let texts = rows.map(|(y, a, b, c)| [(50, a), (150, b), (250, c)].map(|(x, s)| t(10, x, y, s)));
+    let lines = [705, 685, 645].map(|y| format!("45 {y} m 345 {y} l S "));
+    let marked = [lines.concat(), m(0, &texts.concat().concat())];
+    assert_eq!(
+        page(&marked, vec![el("P", vec![Mc(0, 0)])]),
+        page(&marked[1..], vec![el("P", vec![Mc(0, 0)])])
+    );
+    let untagged = format!("{}{}", marked[0], texts.concat().concat());
+    let out = html(&export(&common::doc(&[&untagged], "", &[]), 0).nodes);
+    assert!(out.starts_with("<table>"), "{out}");
+}

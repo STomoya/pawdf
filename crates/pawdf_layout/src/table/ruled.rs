@@ -1,4 +1,5 @@
-//! Route 2: tables from ruling lines, those with horizontal lines only in [`horizontal`]. Follows the "lines" strategy of pdfplumber's
+//! Route 2: tables from ruling lines. Those with horizontal lines only are found by
+//! [`horizontal`]. The rest follows the "lines" strategy of pdfplumber's
 //! `TableFinder` (`pdfplumber/table.py`) and its default tolerances; results are not meant to
 //! match pdfplumber's exactly, as its edges come from pdfminer's path objects.
 
@@ -101,7 +102,7 @@ pub(super) struct Edge {
 /// page's [`display_matrix`](pawdf_reader::Page::display_matrix). Hidden glyphs are left out.
 ///
 /// A page whose edges need more than a fixed amount of work gets no tables and a `LayoutLimit`
-/// diagnostic; one with too much text between horizontal lines gets only the other tables and the
+/// diagnostic; one with too many horizontal lines, or too much between them, gets only the other tables and the
 /// same diagnostic.
 #[allow(clippy::too_many_arguments)]
 pub fn ruled(

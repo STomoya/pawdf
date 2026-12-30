@@ -210,7 +210,8 @@ def test_tables_ruled() -> None:
         pawdf.layout.tables_ruled(page, snap_tolerance=-1)
 
 
-def test_export_writes_the_ruled_tables() -> None:
+@pytest.mark.parametrize('rotate', [0, 90])
+def test_export_writes_the_ruled_tables(rotate: int) -> None:
     """A table with horizontal lines only is found, and the export has the same cells."""
     rules = b' '.join(b'10 %d m 290 %d l' % (y, y) for y in (790, 770, 710))
     rows = [(776, b'ABC'), (756, b'abc'), (741, b'd f'), (726, b'ghi')]
@@ -220,7 +221,8 @@ def test_export_writes_the_ruled_tables() -> None:
         for i, c in enumerate(row)
         if c != ord(' ')
     )
-    page = _page(rules + b' S ' + text)
+    turn = b'0 1 -1 0 812 0 cm ' if rotate else b''
+    page = _page(turn + rules + b' S ' + text, rotate)
     [table] = pawdf.layout.tables_ruled(page).tables
     assert (table.rows, table.cols) == (4, 3)
     found = [(c.row, c.col, ''.join(b.text for b in c.layout.blocks).strip()) for c in table.cells]

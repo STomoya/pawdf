@@ -967,3 +967,54 @@ fn grid_inside_a_cell_does_not_repeat_its_text() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].bbox, r(2., 2., 298., 200.));
 }
+
+#[test]
+fn wider_lines_around_a_table_do_not_hide_it() {
+    let mut paths = rules(&[100., 120., 180.]);
+    paths.extend([20., 40., 280.].map(|y| line(0., y, 400., y)));
+    let text = [
+        [45., 60., 75.].map(|y| word("prose", 20., y)).concat(),
+        row("ABC", 105.),
+        row("abc", 125.),
+        row("def", 140.),
+        row("ghi", 155.),
+        [200., 215., 230.].map(|y| word("prose", 20., y)).concat(),
+    ];
+    let got = tables(&page(paths, text.concat()), None);
+    assert_eq!(got.len(), 1);
+    assert_eq!(texts(&got[0]), ["A;B;C;", "a;b;c;", "d;e;f;", "g;h;i;"]);
+}
+
+#[test]
+fn label_between_two_rows_does_not_join_them() {
+    let text = [
+        row("ABC", 15.),
+        row(" bc", 35.),
+        row("x", 40.),
+        row(" ef", 45.),
+        row("ghi", 65.),
+    ];
+    let got = tables(&page(rules(&[10., 30., 90.]), text.concat()), None);
+    assert_eq!(texts(&got[0]), ["A;B;C;", "x;b;c;", ";e;f;", "g;h;i;"]);
+}
+
+#[test]
+fn text_inside_many_lines_hits_the_work_limit() {
+    let around = |k: i32| {
+        let by = 8. * f64::from(k);
+        [-by - 9., -by - 5., 1010. + by].map(|y| line(-by, y, 1100. + by, y))
+    };
+    let paths = (0..30).flat_map(around).collect();
+    let text = (0..10000)
+        .map(|i| {
+            glyph(
+                "a",
+                20. + 10. * f64::from(i % 100),
+                10. * f64::from(i / 100),
+            )
+        })
+        .collect();
+    let got = find(&page(paths, text), None);
+    let kinds: Vec<_> = got.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [DiagnosticKind::LayoutLimit]);
+}

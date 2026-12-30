@@ -969,8 +969,8 @@ def layout_tables_ruled(
     A glyph belongs to the cell containing its box's centre; at a shared edge it goes to the cell
     to the right or below. Rows and columns come from the cells' distinct edges, so a merged cell
     gets a span. Boxes are in display space, as for ``layout_text_in_regions``. A page whose
-    edges need too much work gets no tables and a ``layout_limit`` diagnostic; one with too much text
-    between horizontal lines gets only the other tables and the same diagnostic. Settings other
+    edges need too much work gets no tables and a ``layout_limit`` diagnostic; one with too many
+    horizontal lines, or too much between them, gets only the other tables and the same diagnostic. Settings other
     than the tolerances are as for ``layout_pdfminer``. Releases the GIL while reading and
     analyzing.
 

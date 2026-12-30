@@ -11,6 +11,9 @@ use crate::{Layout, Line, upright};
 /// Steps allowed per page: a line against each width, and a glyph or vertical line against each
 /// strip. 100 strips and 10^4 glyphs need 10^6.
 const MAX_WORK: usize = 1 << 23;
+/// Glyphs allowed in the strips of a page, counted again for each strip they are in. A page of 10^4
+/// inside 20 pairs of lines has 2 × 10^5.
+const MAX_PLACED: usize = 1 << 18;
 /// Cells allowed per page. A 100 × 100 table has 10^4.
 const MAX_CELLS: usize = 1 << 20;
 /// The shortest line of a table, in points.
@@ -109,14 +112,19 @@ pub(super) fn tables(
     let areas: Vec<Rect> = runs.iter().flatten().copied().collect();
     let mut sets = vec![Vec::new(); areas.len()];
     charge(&mut 0, areas.len().saturating_mul(content.glyphs.len()))?;
+    let mut placed = 0;
     for (i, p) in centres(content, display).into_iter().enumerate() {
         let Some(p) = p.filter(|_| upright(&content.glyphs[i]) == Some(rotate)) else {
             continue;
         };
         let holds =
             |a: &Rect| a.x0 - OUTSIDE <= p.x && p.x <= a.x1 + OUTSIDE && a.y0 <= p.y && p.y < a.y1;
-        if let Some(s) = areas.iter().position(holds) {
+        for (s, _) in areas.iter().enumerate().filter(|(_, a)| holds(a)) {
             sets[s].push(i);
+            placed += 1;
+        }
+        if placed > MAX_PLACED {
+            return Err(Limit);
         }
     }
     let layouts = selected.sets(&sets, params);
@@ -153,7 +161,7 @@ fn rows(layout: &Layout) -> Vec<Vec<&Line>> {
             shared >= 0.5 * (o.bbox.y1 - o.bbox.y0).min(l.bbox.y1 - l.bbox.y0)
         };
         match rows.last_mut() {
-            Some(r) if r.iter().any(beside) => r.push(l),
+            Some(r) if r.iter().all(beside) => r.push(l),
             _ => rows.push(vec![l]),
         }
     }
