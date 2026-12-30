@@ -1,0 +1,166 @@
+# Public PDFs for export_samples.py. They are linked, not copied: each has its own license.
+
+[[sample]]
+name = "adam"
+url = "https://arxiv.org/pdf/1412.6980v9"
+sha256 = "eab9c73ae2ceda884b94830bda99312254bac4806f6c9f045cbab90721ecda31"
+
+[[sample]]
+name = "archuleta_fees"
+url = "https://www.archuletacounty.gov/wp-content/uploads/2024/11/fee-schedule.pdf"
+sha256 = "41d3d5984a31d8ae19b6d82d496434dd86c652861ed8a76588525510ae9df488"
+
+[[sample]]
+name = "army_tm"
+url = "https://www.govinfo.gov/content/pkg/GOVPUB-D101-PURL-LPS37165/pdf/GOVPUB-D101-PURL-LPS37165.pdf"
+sha256 = "6efe90d404cce8240bfa5f24177a380eb055bb34165f03516577359dd66d9b4c"
+
+[[sample]]
+name = "atlas_higgs"
+url = "https://arxiv.org/pdf/1207.7214v2"
+sha256 = "e038215492b06a5f79bab24098c0004c75b0588f99724d8ea2345a6ece0bd53b"
+
+[[sample]]
+name = "attention"
+url = "https://arxiv.org/pdf/1706.03762v7"
+sha256 = "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+
+[[sample]]
+name = "bert"
+url = "https://arxiv.org/pdf/1810.04805v2"
+sha256 = "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e"
+
+[[sample]]
+name = "bitcoin"
+url = "https://bitcoin.org/bitcoin.pdf"
+sha256 = "b1674191a88ec5cdd733e4240a81803105dc412d6c6708d53ab94fc248f4f553"
+
+[[sample]]
+name = "c11_n1570"
+url = "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf"
+sha256 = "208969fec021e4f4ce87a1873765298c73e7bbb5209b1c5868967c7adfc8492e"
+
+[[sample]]
+name = "ct_dss_rtm"
+url = "https://portal.ct.gov/-/media/Departments-and-Agencies/DSS/CT-METS/Library/General/CTDSSRequirementsTraceabilityMatrixv11.pdf?la=en"
+sha256 = "62007096a118507308cdffe08b2ab0fcbf824cdcc33b808f877770fc24be42b1"
+
+[[sample]]
+name = "digital_agency"
+url = "https://www.digital.go.jp/assets/contents/node/basic_page/field_ref_resources/f7fde41d-ffca-4b2a-9b25-94b8a701a037/a0f187e6/20220706_resources_data_betten_01.pdf"
+sha256 = "7aa72a369c0e684bf0f9253485ca27099d5032a64b97d3b954cbb0a31ba834c4"
+
+[[sample]]
+name = "doclaynet"
+url = "https://arxiv.org/pdf/2206.01062v1"
+sha256 = "5dfbd8c115a15fd3396b68409124cfee29fc8efac7b5c846634ff924e635e0dc"
+
+[[sample]]
+name = "ecma404"
+url = "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf"
+sha256 = "760a6f77c38172f4de333412292eaed092f33852592ca0cce9b7535a6e415fcf"
+
+[[sample]]
+name = "epa1316"
+url = "https://www.epa.gov/sites/production/files/2017-10/documents/method_1316_-_final_8-3-17.pdf"
+sha256 = "90c09d45827a74c3f4c29ef3a4e08d6560ae77e608b09474fbd32618535d5774"
+
+[[sample]]
+name = "epa8270e"
+url = "https://19january2021snapshot.epa.gov/sites/static/files/2019-01/documents/8270e_revised_6_june_2018.pdf"
+sha256 = "2983feee1a6745fea870d4770769cd6a2a04cba5edcfd6af1f0ebdbc67602455"
+
+[[sample]]
+name = "eu_12233_add1"
+url = "https://data.consilium.europa.eu/doc/document/ST-12233-2020-ADD-1/en/pdf"
+sha256 = "3bf2a94702fc5f38a540a073219e1f6c2d80ef4e31d4c0253e44803f8e4cb95e"
+
+[[sample]]
+name = "gpt3"
+url = "https://arxiv.org/pdf/2005.14165v4"
+sha256 = "97fd272f1fdfc18677462d0292f5fbf26ca86b4d1b485c2dba03269b643a0e83"
+
+[[sample]]
+name = "ifixit_guide_3183"
+url = "https://documents.cdn.ifixit.com/pdf/ifixit/guide_3183_en.pdf"
+sha256 = "59a71b674d519b586433cdd4140cb7b1921f5fea3e108709f296813ed4254326"
+
+[[sample]]
+name = "ipa_web"
+url = "https://www.ipa.go.jp/security/vuln/websecurity/ug65p900000196e2-att/000017316.pdf"
+sha256 = "f841ac033d091d8fca0c2822fdd5fbc1d1de8614c1cc4b69b0ec60efb718a92f"
+
+[[sample]]
+name = "irs_iw9"
+url = "https://www.irs.gov/pub/irs-pdf/iw9.pdf"
+sha256 = "ec609a8bf9fac7da593355a57e49e0aa4d569eaceca3a7a84255104d864b1c34"
+
+[[sample]]
+name = "jsonlite_r"
+url = "https://cran.r-project.org/web/packages/jsonlite/jsonlite.pdf"
+sha256 = "a958c936c7a896348533feb95759560cf926e3ce560ec421fe73d7454aa3adc6"
+
+[[sample]]
+name = "libreoffice_calc_chapter"
+url = "https://wiki.documentfoundation.org/images/c/cc/GS6405-GettingStartedWithCalc.pdf"
+sha256 = "18a89c202d8144c05031e379c2d35a37b65bae82ff19ff2f8c1ed100487d503f"
+
+[[sample]]
+name = "libreoffice_custom_shapes"
+url = "https://books.libreoffice.org/assets/Uploads/Documentation/en/Tutorials/CustomShapes7/Custom-Shape-Tutorial.pdf"
+sha256 = "40574ee6e7fbcf3cdb5fd46c2a6bb3c64ac791a195d1bd1cf8bdb4ae77759a68"
+
+[[sample]]
+name = "maff_betsu"
+url = "https://www.maff.go.jp/j/supply/hozyo/kanbo/attach/pdf/241211_030-1-3.pdf"
+sha256 = "e13799b10bda561ef2bec1d6d0166a708a556fc112569cb853113da24c3192c7"
+
+[[sample]]
+name = "multnomah_fees_fy2025"
+url = "https://multco.us/file/134555/download"
+sha256 = "884df799c710e2b503009c4c8463da3964eab308c37a3271f6b311cfb59a7100"
+
+[[sample]]
+name = "nist_ir7298r2"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2013/nist.ir.7298r2.pdf"
+sha256 = "5b8c8fde0e534d4568f9dd4c6b9c6a36ac6539e5c4296af5a27de55c69f1a393"
+
+[[sample]]
+name = "nist_sp800-207"
+url = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-207.pdf"
+sha256 = "0290d6ece24874287316f4bf430fef770aa4ec08a2227c8f2c1e5b2ff975e03d"
+
+[[sample]]
+name = "nist_sp800-53b_draft"
+url = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53B-draft.pdf"
+sha256 = "e4b262153f327ccc231dbd61e2d4789c954f1ce6d42aa5502c433d72a1d64882"
+
+[[sample]]
+name = "nist_sp811"
+url = "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication811e2008.pdf"
+sha256 = "788dd8f0bcb0ec06e40c300690266742532a7e760a93be57764b77ed0ef3482f"
+
+[[sample]]
+name = "opengl46_card"
+url = "https://www.khronos.org/files/opengl46-quick-reference-card.pdf"
+sha256 = "672ada5ffc35fb4076b779d82d187d006ec0422605ac9301668d8147fde44af8"
+
+[[sample]]
+name = "rfc9110"
+url = "https://www.rfc-editor.org/rfc/rfc9110.pdf"
+sha256 = "60b30efa1048900833d1758440247fe8ac85a3134f2327388dcb24e07d814c89"
+
+[[sample]]
+name = "rfc9114"
+url = "https://www.rfc-editor.org/rfc/rfc9114.pdf"
+sha256 = "ecc538dc3d8e9cb3f8d73c3c10189f91bdc7b81f80c570ce658760e5d6f5db84"
+
+[[sample]]
+name = "rfc9562"
+url = "https://www.rfc-editor.org/rfc/rfc9562.pdf"
+sha256 = "10db61467c7e297463c184536efe162d46be60746e01c044ec601281492387e8"
+
+[[sample]]
+name = "unicode_ch03"
+url = "https://www.unicode.org/versions/Unicode15.0.0/ch03.pdf"
+sha256 = "cca252ce22090e0825d20621de504070636d9fe1bb5ba5d4271c9b7281635030"

@@ -20,7 +20,7 @@ python/pawdf/export.py  # Re-exports of the export functions and types.
 python/pawdf/image.py  # Images as Pillow images. The only module that needs Pillow.
 python/pawdf/layout.py  # Re-exports of the layout functions and types.
 python/tests/  # pytest codes.
-python/validation/  # Comparison scripts against pdfium and pdfminer.six.
+python/validation/  # Comparison scripts against pdfium and pdfminer.six, and between two versions of the export.
 scripts/  # Wheel build, container test matrix, reader data generation.
 pyproject.toml  # Includes linter/formatter/type checker configs.
 Cargo.toml
@@ -45,6 +45,10 @@ uvx ty check --fix
 uv run pytest
 # test including the validation comparison tests (skipped by plain pytest)
 uv run --group validation pytest
+# what a change does to the export of public PDFs (see the script for how to export another version)
+uv run python python/validation/export_samples.py fetch
+uv run python python/validation/export_samples.py save DIR
+uv run python python/validation/export_samples.py compare OLD NEW
 
 # Rust
 # Test requires LD_LIBRARY_PATH to be set in a venv. The Makefile automates this.
