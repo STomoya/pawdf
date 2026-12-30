@@ -950,7 +950,16 @@ def layout_tables_ruled(
     segments, including the sides of filled rectangles, so a thin filled bar acts as a rule and a
     shaded cell has borders. Curves are skipped. Edges are snapped, joined and filtered by length;
     cells are the smallest rectangles whose four corners are crossings joined by edges. Cells that
-    share a corner form a table; a table of one cell is left out.
+    share a corner form a table.
+
+    Without a ``region``, a table drawn with horizontal lines only is found as well: three lines or
+    more of the same width, with text between them in three columns or more. Its columns are the
+    vertical gaps that no text of its largest part crosses; text that runs across one, as a title
+    over several columns does, gets a span. Lines of text side by side are a row, so a cell whose
+    text wraps takes several. Where the columns are not clear, there is no table.
+
+    Also without a ``region``, a grid is left out when it has a single row or column, no text or
+    mostly turned text, or when its text is in an earlier table: a frame or a chart has lines too.
 
     With a ``region``, the extent of a table in display space with corners in either order, edges
     are clipped to it and its border is added, so a table ruled only between rows still gets its
@@ -960,7 +969,8 @@ def layout_tables_ruled(
     A glyph belongs to the cell containing its box's centre; at a shared edge it goes to the cell
     to the right or below. Rows and columns come from the cells' distinct edges, so a merged cell
     gets a span. Boxes are in display space, as for ``layout_text_in_regions``. A page whose
-    edges need too much work gets no tables and a ``layout_limit`` diagnostic. Settings other
+    edges need too much work gets no tables and a ``layout_limit`` diagnostic; one with too much text
+    between horizontal lines gets only the other tables and the same diagnostic. Settings other
     than the tolerances are as for ``layout_pdfminer``. Releases the GIL while reading and
     analyzing.
 

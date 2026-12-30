@@ -46,8 +46,8 @@ def test_no_soft_mask() -> None:
 def test_layout_and_tables() -> None:
     """Every level of a layout and of its tables is built once."""
     rules = b' '.join(
-        [b'%d %d m %d %d l' % (10, y, 110, y) for y in (790, 770)]
-        + [b'%d %d m %d %d l' % (x, 790, x, 770) for x in (10, 60, 110)]
+        [b'%d %d m %d %d l' % (10, y, 110, y) for y in (790, 770, 750)]
+        + [b'%d %d m %d %d l' % (x, 790, x, 750) for x in (10, 60, 110)]
     )
     text = b' S BT /F1 10 Tf 20 776 Td (ab) Tj 50 0 Td (cd) Tj ET'
     page = pawdf.Document(_pdf(rules + text, FONT_RES))[0]
@@ -63,7 +63,7 @@ def test_layout_and_tables() -> None:
     assert repr(tables) == 'Tables(tables=1, diagnostics=0)'
     assert tables.tables is tables.tables
     table = tables.tables[0]
-    assert repr(table) == 'Table(rows=1, cols=2, cells=2)'
+    assert repr(table) == 'Table(rows=2, cols=2, cells=4)'
     assert table.cells is table.cells
     cell = table.cells[0].layout
     assert table.cells[0].layout is cell

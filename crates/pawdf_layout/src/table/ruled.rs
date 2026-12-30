@@ -1,4 +1,4 @@
-//! Route 2: tables from ruling lines. Follows the "lines" strategy of pdfplumber's
+//! Route 2: tables from ruling lines, those with horizontal lines only in [`horizontal`]. Follows the "lines" strategy of pdfplumber's
 //! `TableFinder` (`pdfplumber/table.py`) and its default tolerances; results are not meant to
 //! match pdfplumber's exactly, as its edges come from pdfminer's path objects.
 
@@ -8,9 +8,11 @@ use std::collections::hash_map::Entry;
 
 use pawdf_reader::{Matrix, PageContent, Rect, Rotation, Segment};
 
-use super::{Tables, centres, finish, grid, placed, slot, whole, words};
-use crate::Error;
+use super::{
+    Table, Tables, centres, finish, grid, horizontal, overlaps, placed, slot, whole, words,
+};
 use crate::pdfminer::{self, Params, Selected};
+use crate::{Error, upright};
 
 /// Horizontal × vertical edge pairs checked for crossings per page. Each crossing is kept in a
 /// map, so this also bounds memory. A 100 × 100 grid needs about 10^4.
@@ -64,10 +66,10 @@ impl RuledParams {
 
 /// A horizontal edge at y = `pos` from x = `start` to `end`, or a vertical one at x = `pos`.
 #[derive(Debug, Clone, Copy)]
-struct Edge {
-    pos: f64,
-    start: f64,
-    end: f64,
+pub(super) struct Edge {
+    pub(super) pos: f64,
+    pub(super) start: f64,
+    pub(super) end: f64,
 }
 
 /// The tables drawn with ruling lines on a page, top to bottom, then left to right.
@@ -76,8 +78,16 @@ struct Edge {
 /// including the sides of filled rectangles, so a thin filled bar acts as a rule and a shaded
 /// cell has borders. Curves are skipped; edges are clipped to the path's clip bound. Edges are
 /// then snapped, joined and filtered by length, and cells are the smallest rectangles whose four
-/// corners are crossings joined by edges. Cells that share a corner form a table; a table of one
-/// cell is left out.
+/// corners are crossings joined by edges. Cells that share a corner form a table.
+///
+/// Without a `region`, a table drawn with horizontal lines only is found as well: three lines or
+/// more of the same width, with text between them in three columns or more. Its columns are the
+/// vertical gaps that no text of its largest part crosses; text that runs across one, as a title
+/// over several columns does, gets a span. Lines of text side by side are a row, so a cell whose
+/// text wraps takes several. Where the columns are not clear, there is no table.
+///
+/// Also without a `region`, a grid is left out when it has a single row or column, no text or
+/// mostly turned text, or when its text is in an earlier table: a frame or a chart has lines too.
 ///
 /// With a `region`, the extent of a table, edges are clipped to it and its border is added, so
 /// a table ruled only between rows still gets its frame. The table that starts at the region's
@@ -91,7 +101,8 @@ struct Edge {
 /// page's [`display_matrix`](pawdf_reader::Page::display_matrix). Hidden glyphs are left out.
 ///
 /// A page whose edges need more than a fixed amount of work gets no tables and a `LayoutLimit`
-/// diagnostic.
+/// diagnostic; one with too much text between horizontal lines gets only the other tables and the
+/// same diagnostic.
 #[allow(clippy::too_many_arguments)]
 pub fn ruled(
     content: &PageContent,
@@ -124,10 +135,18 @@ pub fn ruled(
         Some(_) => grids.truncate(1),
         None => grids.retain(|g| g.len() > 1),
     }
-    if grids.is_empty() {
+    let mut diagnostics = Vec::new();
+    let strips = match region {
+        Some(_) => Vec::new(),
+        None => horizontal::strips(&h, &v).unwrap_or_else(|_| {
+            diagnostics.push(pdfminer::limit());
+            Vec::new()
+        }),
+    };
+    if grids.is_empty() && strips.is_empty() {
         return Ok(Tables {
             tables: Vec::new(),
-            diagnostics: Vec::new(),
+            diagnostics,
         });
     }
     let centres = centres(content, display);
@@ -137,9 +156,9 @@ pub fn ruled(
         None => Vec::new(),
     };
     let whole = whole(&words, region, centres.len());
-    let tables: Vec<_> = grids.iter().map(|g| grid(g)).collect();
+    let grids: Vec<_> = grids.iter().map(|g| grid(g)).collect();
     let mut sets = Vec::new();
-    for t in &tables {
+    for t in &grids {
         let first = sets.len();
         sets.resize(first + t.cells.len(), Vec::new());
         // ponytail: every table scans every glyph and every cell, O(glyphs × cells); index
@@ -154,7 +173,61 @@ pub fn ruled(
             }
         }
     }
-    Ok(finish(selected, tables, &sets, params))
+    let mut tables = finish(&selected, grids, &sets, params);
+    if region.is_none() {
+        let mut taken = vec![false; content.glyphs.len()];
+        tables.retain(|t| is_table(t, content, rotate, &mut taken));
+    }
+    if !strips.is_empty() {
+        let found = horizontal::tables(
+            content,
+            display,
+            rotate,
+            &strips,
+            &selected,
+            params,
+            &mut diagnostics,
+        );
+        let mut found = found.unwrap_or_else(|_| {
+            diagnostics.push(pdfminer::limit());
+            Vec::new()
+        });
+        found.retain(|(g, _)| !tables.iter().any(|t| overlaps(&t.bbox, &g.bbox)));
+        let (grids, sets): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        tables.extend(finish(&selected, grids, &sets.concat(), params));
+        tables.sort_by(|a, b| {
+            let (a, b) = (a.bbox, b.bbox);
+            a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0))
+        });
+    }
+    let mut all = selected.into_diagnostics();
+    all.extend(diagnostics);
+    Ok(Tables {
+        tables,
+        diagnostics: all,
+    })
+}
+
+/// Whether a grid is a table: a frame, a chart's axes or an empty form also have crossing lines.
+/// Text in an earlier table, `taken`, is not repeated in one inside it.
+fn is_table(t: &Table, content: &PageContent, rotate: Rotation, taken: &mut [bool]) -> bool {
+    if t.rows < 2 || t.cols < 2 {
+        return false;
+    }
+    let blocks = t.cells.iter().flat_map(|c| &c.layout.blocks);
+    let lines = blocks.flat_map(|b| &b.lines);
+    let glyphs: Vec<usize> = lines.flat_map(|l| &l.glyphs).copied().collect();
+    let shown = glyphs.iter().filter_map(|&g| content.glyphs.get(g));
+    let shown: Vec<_> = shown.filter(|g| !g.text.trim().is_empty()).collect();
+    let turned = shown.iter().filter(|g| upright(g) != Some(rotate)).count();
+    // A chart's grid has turned labels.
+    if shown.is_empty() || 2 * turned > shown.len() || glyphs.iter().any(|&g| taken[g]) {
+        return false;
+    }
+    for g in glyphs {
+        taken[g] = true;
+    }
+    true
 }
 
 /// Horizontal and vertical edges of the visible paths, in display space.

@@ -260,7 +260,8 @@ fn separate_tables_come_top_to_bottom() {
         })
         .collect();
     paths.extend(two_by_two());
-    let got = tables(&page(paths, abcd()), None);
+    let text = [abcd(), vec![glyph("e", 80., 115.)]].concat();
+    let got = tables(&page(paths, text), None);
     assert_eq!(got.len(), 2);
     assert_eq!(got[0].bbox.y0, 10.);
     assert_eq!(got[1].bbox.y0, 110.);
@@ -280,8 +281,8 @@ fn hidden_clipped_and_curved_paths_are_skipped() {
     ]));
     paths.push(line(60., 10., 70., 50.));
     paths.push(line(60., f64::NAN, 60., 50.));
-    let got = tables(&page(paths, abcd()), None);
-    assert_eq!(grid(&got[0]).len(), 2);
+    // Without the line at x = 60 one column is left, which is no table.
+    assert_eq!(tables(&page(paths, abcd()), None), []);
 }
 
 #[test]
@@ -406,7 +407,8 @@ fn side_by_side_tables_come_left_to_right() {
         })
         .collect();
     paths.extend(two_by_two());
-    let got = tables(&page(paths, abcd()), None);
+    let text = [abcd(), vec![glyph("e", 180., 15.)]].concat();
+    let got = tables(&page(paths, text), None);
     assert_eq!(got.len(), 2);
     assert_eq!((got[0].bbox.x0, got[1].bbox.x0), (10., 160.));
 }
@@ -477,6 +479,7 @@ fn snapping_equal_positions_keeps_them_exact() {
         paths.push(line(10., 50., 110., 50.));
     }
     paths.extend([
+        line(10., 40., 110., 40.),
         line(10., 30., 10., 50.),
         line(60., 30., 60., 50.),
         line(110., 30., 110., 50.),
@@ -486,7 +489,7 @@ fn snapping_equal_positions_keeps_them_exact() {
         ..RuledParams::default()
     };
     let got = ruled(
-        &page(paths, vec![]),
+        &page(paths, abcd()),
         MEDIA,
         Rotation::R0,
         &DISPLAY,
@@ -504,8 +507,8 @@ fn infinite_clip_bound_hides_the_path() {
     // vertical at x = 60 would otherwise escape clipping along y.
     let mut paths = two_by_two();
     paths[4].clip = Some(r(f64::NEG_INFINITY, 250., 300., 270.));
-    let got = tables(&page(paths, abcd()), None);
-    assert_eq!(grid(&got[0]).len(), 2);
+    // Without the line at x = 60 one column is left, which is no table.
+    assert_eq!(tables(&page(paths, abcd()), None), []);
 }
 
 #[test]
@@ -557,4 +560,410 @@ fn collinear_pieces_at_crossings_stay_cheap() {
     .unwrap();
     assert!(got.tables.is_empty());
     assert_eq!(got.diagnostics, []);
+}
+
+/// Glyphs side by side from `(x, y)`.
+fn word(text: &str, x: f64, y: f64) -> Vec<Glyph> {
+    let at = |(i, c): (usize, char)| glyph(&c.to_string(), x + 10. * i as f64, y);
+    text.chars().enumerate().map(at).collect()
+}
+
+/// Lines across the page at these heights.
+fn rules(ys: &[f64]) -> Vec<Path> {
+    ys.iter().map(|&y| line(10., y, 290., y)).collect()
+}
+
+/// A row of one-letter cells at x = 20, 120 and 220; a space leaves its place empty.
+fn row(cells: &str, y: f64) -> Vec<Glyph> {
+    let at = |(i, c): (usize, char)| glyph(&c.to_string(), 20. + 100. * i as f64, y);
+    let shown = cells.chars().enumerate().filter(|(_, c)| *c != ' ');
+    shown.map(at).collect()
+}
+
+fn texts(t: &Table) -> Vec<String> {
+    let mut rows = vec![String::new(); t.rows];
+    for (row, _, _, _, text) in grid(t) {
+        rows[row] += &format!("{text};");
+    }
+    rows
+}
+
+#[test]
+fn horizontal_lines_alone_make_a_table() {
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("d f", 50.),
+        row("ghi", 65.),
+    ];
+    let got = tables(&page(rules(&[10., 30., 90.]), text.concat()), None);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].rows, got[0].cols), (4, 3));
+    assert_eq!(texts(&got[0]), ["A;B;C;", "a;b;c;", "d;;f;", "g;h;i;"]);
+    assert_eq!(got[0].bbox, r(10., 10., 290., 90.));
+    assert_eq!(got[0].cells[0].bbox, Some(r(10., 10., 75., 30.)));
+    assert_eq!(got[0].cells[7].bbox, Some(r(75., 47.5, 175., 62.5)));
+    assert!(got[0].cells.iter().all(|c| !c.header));
+}
+
+#[test]
+fn title_over_two_columns_spans_them() {
+    let text = [
+        word("overtwocolumns", 120., 15.),
+        row("ABC", 30.),
+        row("abc", 55.),
+        row("def", 70.),
+        row("ghi", 85.),
+    ];
+    let got = tables(&page(rules(&[10., 50., 110.]), text.concat()), None);
+    let cells = grid(&got[0]);
+    assert_eq!(cells[0], (0, 0, 1, 1, s("")));
+    assert_eq!(cells[1], (0, 1, 1, 2, s("overtwocolumns")));
+    assert_eq!(cells.len(), 14);
+}
+
+#[test]
+fn text_beside_a_title_in_its_last_column_is_no_table() {
+    let text = [
+        word("overtwocols", 120., 15.),
+        word("x", 260., 15.),
+        row("ABC", 30.),
+        row("abc", 55.),
+        row("def", 70.),
+        row("ghi", 85.),
+    ];
+    let c = page(rules(&[10., 50., 110.]), text.concat());
+    assert_eq!(tables(&c, None), []);
+}
+
+#[test]
+fn text_between_two_tables_of_one_width_is_in_neither() {
+    let body = |y: f64| [row("abc", y), row("def", y + 15.), row("ghi", y + 30.)].concat();
+    let prose = |y| word("onelineofaparagraphhere", 20., y);
+    let ys = [10., 60., 110., 160.];
+    let text = [body(12.), prose(65.), prose(80.), body(112.)].concat();
+    let got = tables(&page(rules(&ys), text), None);
+    let boxes: Vec<Rect> = got.iter().map(|t| t.bbox).collect();
+    assert_eq!(boxes, [r(10., 10., 290., 60.), r(10., 110., 290., 160.)]);
+}
+
+#[test]
+fn unclear_text_between_lines_is_no_table() {
+    let ys = [10., 30., 90.];
+    let two = ["A B", "a b", "c d", "e f"].map(String::from);
+    let lone = ["A C", "a c", "d f", "  h"].map(String::from);
+    for (name, rows) in [("two columns", two), ("two columns, a row alone", lone)] {
+        let y = [15., 35., 50., 65.];
+        let text: Vec<Glyph> = rows.iter().zip(y).flat_map(|(r, y)| row(r, y)).collect();
+        assert_eq!(tables(&page(rules(&ys), text), None), [], "{name}");
+    }
+    let prose = |y| {
+        [
+            word("aaaaaaaaaa", 15., y),
+            word("bbbbbbbbbb", 145., y),
+            row("  ", y),
+        ]
+    };
+    let prose = |y: f64| [prose(y).concat(), word("c", 275., y)].concat();
+    let text = [15., 35., 50., 65.].map(prose).concat();
+    assert_eq!(
+        tables(&page(rules(&ys), text), None),
+        [],
+        "prose in columns"
+    );
+    let mostly_lone = [
+        row("abc", 15.),
+        row("def", 35.),
+        row("ghi", 50.),
+        row("  j", 65.),
+        row("  k", 80.),
+        row("  l", 95.),
+    ];
+    let c = page(rules(&[10., 30., 110.]), mostly_lone.concat());
+    assert_eq!(tables(&c, None), [], "mostly rows of one cell");
+}
+
+#[test]
+fn vertical_line_in_a_strip_leaves_it_out() {
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+    ];
+    let mut paths = rules(&[10., 30., 90.]);
+    paths.push(line(160., 32., 160., 88.));
+    assert_eq!(tables(&page(paths, text.concat()), None), []);
+}
+
+#[test]
+fn table_inside_a_ruled_table_is_left_out() {
+    let mut paths = rules(&[10., 30., 90.]);
+    for y in [2., 100., 150.] {
+        paths.push(line(2., y, 298., y));
+    }
+    paths.extend([line(2., 2., 2., 150.), line(298., 2., 298., 150.)]);
+    paths.push(line(150., 100., 150., 150.));
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+    ];
+    let got = tables(&page(paths, text.concat()), None);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].bbox, r(2., 2., 298., 150.));
+}
+
+#[test]
+fn tables_of_both_kinds_come_top_to_bottom() {
+    let mut paths = rules(&[10., 30., 90.]);
+    let down = |x| line(x, 120., x, 160.);
+    paths.extend([120., 140., 160.].map(|y| line(10., y, 110., y)));
+    paths.extend([10., 60., 110.].map(down));
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+        word("w", 20., 125.),
+        word("x", 70., 125.),
+    ];
+    let got = tables(&page(paths, text.concat()), None);
+    let tops: Vec<f64> = got.iter().map(|t| t.bbox.y0).collect();
+    assert_eq!(tops, [10., 120.]);
+}
+
+#[test]
+fn region_does_not_look_for_columns() {
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+    ];
+    let c = page(rules(&[10., 30., 90.]), text.concat());
+    let got = tables(&c, Some((10., 10., 290., 90.)));
+    assert_eq!((got[0].rows, got[0].cols), (2, 1));
+}
+
+#[test]
+fn false_grids_are_left_out() {
+    let grid = |xs: &[f64], ys: &[f64]| -> Vec<Path> {
+        let (x0, x1) = (xs[0], xs[xs.len() - 1]);
+        let (y0, y1) = (ys[0], ys[ys.len() - 1]);
+        let across = ys.iter().map(|&y| line(x0, y, x1, y));
+        let down = xs.iter().map(|&x| line(x, y0, x, y1));
+        across.chain(down).collect()
+    };
+    let one_column = grid(&[10., 60.], &[10., 30., 50.]);
+    let one_row = grid(&[10., 60., 110.], &[10., 30.]);
+    let turned = abcd().into_iter().map(|mut g| {
+        (g.matrix.a, g.matrix.b, g.matrix.c, g.matrix.d) = (0., 1., -1., 0.);
+        g
+    });
+    let turned: Vec<Glyph> = turned.collect();
+    for (name, paths, text) in [
+        ("one column", one_column, abcd()),
+        ("one row", one_row, abcd()),
+        ("turned text", two_by_two(), turned),
+        ("no text", two_by_two(), vec![]),
+    ] {
+        assert_eq!(tables(&page(paths, text), None), [], "{name}");
+    }
+}
+
+#[test]
+fn too_much_text_between_lines_hits_the_work_limit() {
+    let ys: Vec<f64> = (0..3000).map(|i| 200. + 4. * i as f64).collect();
+    let mut paths = rules(&ys);
+    paths.extend(two_by_two());
+    let text: Vec<Glyph> = (0..3000)
+        .map(|i| glyph("a", 20., 200. + 4. * i as f64))
+        .collect();
+    let got = find(&page(paths, [abcd(), text].concat()), None);
+    assert_eq!(got.tables.len(), 1);
+    let kinds: Vec<_> = got.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [DiagnosticKind::LayoutLimit]);
+}
+
+#[test]
+fn too_many_cells_hit_the_limit() {
+    let mut text = Vec::new();
+    for i in 0..750 {
+        let (x, y) = (40. * i as f64, 12. + 15. * i as f64);
+        text.extend([glyph("a", x, y), glyph("b", x + 100000., y)]);
+    }
+    let wide = |y| line(-10., y, 200000., y);
+    let paths = vec![wide(0.), wide(10.), wide(20000.)];
+    let got = find(&page(paths, text), None);
+    assert_eq!(got.tables, []);
+    // Grouping the text hits its own limit first.
+    let kinds: Vec<_> = got.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [DiagnosticKind::LayoutLimit; 2]);
+}
+
+#[test]
+fn table_needs_three_lines_of_one_width_and_three_rows() {
+    let four = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+    ];
+    let c = page(rules(&[10., 90.]), four.concat());
+    assert_eq!(tables(&c, None), [], "two lines");
+    let mut paths = rules(&[10., 30.]);
+    paths.push(line(10., 90., 250., 90.));
+    let c = page(paths, four.concat());
+    assert_eq!(tables(&c, None), [], "a shorter line");
+    let two = [row("ABC", 15.), row("abc", 35.)];
+    let c = page(rules(&[10., 30., 50.]), two.concat());
+    assert_eq!(tables(&c, None), [], "two rows");
+}
+
+#[test]
+fn turned_text_between_lines_is_in_no_table() {
+    let rows = [("ABC", 15.), ("abc", 35.), ("def", 50.), ("ghi", 65.)];
+    let mut text = rows.map(|(t, y)| row(t, y)).concat();
+    let paths = || rules(&[10., 30., 90.]);
+    text[4].matrix = Matrix {
+        a: 0.,
+        b: 1.,
+        c: -1.,
+        d: 0.,
+        ..Matrix::IDENTITY
+    };
+    let got = tables(&page(paths(), text), None);
+    assert_eq!(texts(&got[0]), ["A;B;C;", "a;;c;", "d;e;f;", "g;h;i;"]);
+}
+
+#[test]
+fn strip_of_mostly_lone_text_is_not_in_the_table() {
+    let text = [
+        row("ABC", 15.),
+        row("abc", 30.),
+        row("def", 45.),
+        row("ghi", 60.),
+        row("jkl", 75.),
+        row("mno", 95.),
+        row("  p", 110.),
+        row("  q", 125.),
+    ];
+    let got = tables(&page(rules(&[10., 90., 140.]), text.concat()), None);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].bbox, r(10., 10., 290., 90.));
+}
+
+#[test]
+fn half_the_rows_with_one_cell_is_no_table() {
+    let text = [
+        row("ABC", 15.),
+        row("  x", 30.),
+        row("abc", 55.),
+        row("  y", 70.),
+        row("def", 85.),
+        row("  z", 100.),
+    ];
+    let c = page(rules(&[10., 50., 120.]), text.concat());
+    assert_eq!(tables(&c, None), []);
+}
+
+#[test]
+fn many_rows_with_a_span_are_no_table() {
+    let title = |y| [row("A", y), word("overtwocolumns", 120., y)].concat();
+    let text = [
+        title(15.),
+        title(30.),
+        row("abc", 55.),
+        row("def", 70.),
+        row("ghi", 85.),
+    ];
+    let c = page(rules(&[10., 50., 110.]), text.concat());
+    assert_eq!(tables(&c, None), []);
+}
+
+#[test]
+fn columns_come_from_the_strip_with_most_rows() {
+    let text = [
+        row(" BC", 15.),
+        row("abc", 35.),
+        row("def", 50.),
+        row("ghi", 65.),
+    ];
+    let got = tables(&page(rules(&[10., 30., 90.]), text.concat()), None);
+    assert_eq!(texts(&got[0])[..2], [";B;C;", "a;b;c;"]);
+}
+
+#[test]
+fn title_does_not_hide_columns_when_each_row_has_its_lines() {
+    let text = [
+        [row("A", 15.), word("overtwocolumns", 120., 15.)].concat(),
+        row("abc", 35.),
+        row("def", 55.),
+        row("ghi", 75.),
+    ];
+    let c = page(rules(&[10., 30., 50., 70., 90.]), text.concat());
+    let got = tables(&c, None);
+    assert_eq!((got[0].rows, got[0].cols), (4, 3));
+    assert_eq!(got[0].cells[1].col_span, 2);
+}
+
+#[test]
+fn text_outside_the_lines_does_not_make_an_empty_column() {
+    let narrow = |y| {
+        let mut g = glyph("i", 7.1, y);
+        g.bbox.x1 = 7.3;
+        [vec![g], word("a", 12.4, y), word("b", 120., y)].concat()
+    };
+    let text = [15., 35., 50., 65.].map(narrow).concat();
+    assert_eq!(tables(&page(rules(&[10., 30., 90.]), text), None), []);
+}
+
+#[test]
+fn space_stays_in_its_cell() {
+    let mut space = glyph(" ", 30., 35.);
+    space.bbox.x1 = 34.;
+    let text = [
+        row("ABC", 15.),
+        row("abc", 35.),
+        vec![space, glyph("z", 34., 35.)],
+        row("def", 50.),
+        row("ghi", 65.),
+    ];
+    let got = tables(&page(rules(&[10., 30., 90.]), text.concat()), None);
+    assert_eq!(got[0].cells[3].layout.blocks[0].lines[0].glyphs, [3, 6, 7]);
+}
+
+#[test]
+fn overlapping_areas_give_one_table() {
+    let mut paths = rules(&[10., 30., 90.]);
+    paths.extend([20., 100., 160.].map(|y| line(10., y, 700., y)));
+    let right = |y| row("xyz", y).into_iter().map(move |g| moved(g, 400.));
+    let text = [
+        [row("ABC", 15.), row("abc", 35.), row("def", 50.)].concat(),
+        [row("ghi", 105.), row("jkl", 120.), row("mno", 135.)].concat(),
+        [40., 60.].into_iter().flat_map(right).collect(),
+    ];
+    let got = tables(&page(paths, text.concat()), None);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].bbox, r(10., 10., 290., 90.));
+}
+
+fn moved(mut g: Glyph, by: f64) -> Glyph {
+    g.bbox.x0 += by;
+    g.bbox.x1 += by;
+    g
+}
+
+#[test]
+fn grid_inside_a_cell_does_not_repeat_its_text() {
+    let outer = [
+        [2., 120., 200.].map(|y| line(2., y, 298., y)),
+        [2., 150., 298.].map(|x| line(x, 2., x, 200.)),
+    ];
+    let paths = [two_by_two(), outer.concat()].concat();
+    let got = tables(&page(paths, abcd()), None);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].bbox, r(2., 2., 298., 200.));
 }

@@ -11,7 +11,7 @@ pub mod table;
 
 use std::fmt;
 
-use pawdf_reader::{Diagnostic, Rect};
+use pawdf_reader::{Diagnostic, Glyph, Rect, Rotation};
 
 /// The blocks of one page, in reading order.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +52,17 @@ pub struct Line {
     /// Indices into [`PageContent::glyphs`](pawdf_reader::PageContent::glyphs) of all its
     /// glyphs, including whitespace glyphs that belong to no word.
     pub glyphs: Vec<usize>,
+}
+
+/// A line narrower than this many line heights is a table's cell or a chart's label.
+const WIDE: f64 = 10.;
+
+impl Line {
+    /// Whether the line is of a text, going by its width, and not a cell or a label.
+    pub fn is_wide(&self) -> bool {
+        let b = self.bbox;
+        b.x1 - b.x0 >= WIDE * (b.y1 - b.y0)
+    }
 }
 
 /// A run of glyphs between spaces.
@@ -95,3 +106,20 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The page rotation under which the glyph would be upright; `None` when it is slanted. A few
+/// degrees, as on a scanned page, do not count.
+pub fn upright(g: &Glyph) -> Option<Rotation> {
+    let (a, b) = (g.matrix.a, g.matrix.b);
+    if a.abs() > 10. * b.abs() {
+        Some(if a > 0. { Rotation::R0 } else { Rotation::R180 })
+    } else if b.abs() > 10. * a.abs() {
+        Some(if b > 0. {
+            Rotation::R90
+        } else {
+            Rotation::R270
+        })
+    } else {
+        None
+    }
+}

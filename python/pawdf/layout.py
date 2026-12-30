@@ -3,7 +3,10 @@
 Each algorithm is a function named after it. ``pdfminer`` ports pdfminer.six's layout analysis.
 ``text_in_regions`` applies it to caller-supplied boxes, such as table cells from a detector.
 ``tables_tagged`` reads the tables of a tagged PDF from its structure tree; ``tables_ruled`` finds
-tables drawn with ruling lines; ``tables_borderless`` infers a table from how the words line up.
+tables drawn with ruling lines, also if all are horizontal; ``tables_borderless`` infers a table from
+how the words line up. ``pawdf.export`` writes the tables of the structure tree on tagged pages and
+those of ``tables_ruled`` on others. It never uses ``tables_borderless``, which also finds tables in
+lists and figures.
 
 Each takes a ``Page`` or the ``PageContent`` already read from one. A ``Page`` is read again on every
 call, skipping images, so its result carries no image diagnostics. Passing ``page.content()`` reuses

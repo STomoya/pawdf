@@ -1,12 +1,13 @@
 //! Table detection, without rendering. [`tagged`] reads the structure tree of a tagged PDF;
-//! [`ruled`] builds the grid from the page's ruling lines; [`borderless`] infers it from how the
-//! words line up.
+//! [`ruled`] builds the grid from the page's ruling lines, and from the text between them where all
+//! are horizontal; [`borderless`] infers it from how the words line up.
 //!
 //! Boxes are in display space, as for [`pdfminer::analyze_regions`], so a cell box can be
 //! passed back to it: the origin is the top-left of the rotated crop box and y points down, in
 //! points. Each cell's text is grouped by [`pdfminer`], with its boxes in pdfminer's page space.
 
 mod borderless;
+mod horizontal;
 mod ruled;
 mod tagged;
 
@@ -60,7 +61,7 @@ pub struct Cell {
     pub header: bool,
     /// In display space. A tagged cell's is the union of its glyphs' boxes on this page, `None`
     /// when it has none; a ruled cell's is the rectangle its lines enclose; a borderless cell's
-    /// is its band of the grid.
+    /// is its band of the grid, as is a cell's between horizontal lines only.
     pub bbox: Option<Rect>,
     /// Its text, grouped by [`pdfminer`] with boxes in pdfminer's page space.
     pub layout: Layout,
@@ -229,10 +230,14 @@ fn slot(bounds: &[f64], at: f64) -> usize {
 }
 
 /// Groups each cell's glyphs, `sets` holding one set per cell of every grid in order.
-fn finish(selected: Selected, grids: Vec<Grid>, sets: &[Vec<usize>], params: &Params) -> Tables {
-    let (layouts, diagnostics) = selected.sets(sets, params);
-    let mut layouts = layouts.into_iter();
-    let tables = grids
+fn finish(
+    selected: &Selected,
+    grids: Vec<Grid>,
+    sets: &[Vec<usize>],
+    params: &Params,
+) -> Vec<Table> {
+    let mut layouts = selected.sets(sets, params).into_iter();
+    grids
         .into_iter()
         .map(|t| Table {
             bbox: t.bbox,
@@ -253,9 +258,5 @@ fn finish(selected: Selected, grids: Vec<Grid>, sets: &[Vec<usize>], params: &Pa
                 })
                 .collect(),
         })
-        .collect();
-    Tables {
-        tables,
-        diagnostics,
-    }
+        .collect()
 }

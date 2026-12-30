@@ -5,8 +5,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use pawdf_layout::pdfminer::{self, Params};
-use pawdf_layout::{Block, Layout, Line, Orientation};
-use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect, Rotation};
+use pawdf_layout::{Block, Layout, Line, Orientation, upright};
+use pawdf_reader::{Diagnostic, Glyph, Matrix, Page, PageContent, Rect};
 
 use crate::Error;
 use crate::cut::Ends;
@@ -114,23 +114,6 @@ fn title_size<'a>(glyphs: impl Iterator<Item = &'a Glyph> + Clone, text: &str) -
         most
     } else {
         most.max(first)
-    }
-}
-
-/// The page rotation under which the glyph would be upright; `None` when it is slanted. A few
-/// degrees, as on a scanned page, do not count.
-fn upright(g: &Glyph) -> Option<Rotation> {
-    let (a, b) = (g.matrix.a, g.matrix.b);
-    if a.abs() > 10. * b.abs() {
-        Some(if a > 0. { Rotation::R0 } else { Rotation::R180 })
-    } else if b.abs() > 10. * a.abs() {
-        Some(if b > 0. {
-            Rotation::R90
-        } else {
-            Rotation::R270
-        })
-    } else {
-        None
     }
 }
 
@@ -311,7 +294,7 @@ pub(crate) fn text_items(
     let mut wide = Sizes::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
         let lines = layout.blocks.iter().flat_map(|b| &b.lines);
-        for line in lines.filter(|l| wrap::is_wide(l)) {
+        for line in lines.filter(|l| l.is_wide()) {
             add(&mut wide, &count_sizes(shown(line, content)));
         }
         let all: Vec<&Line> = layout.blocks.iter().flat_map(|b| &b.lines).collect();
