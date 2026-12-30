@@ -95,23 +95,20 @@ impl SetLine<'_> {
     /// the number, and any line of a sentence can start with one.
     pub(crate) fn lead(&self, next: &mut SetLine) {
         let is_numbered = |l: &SetLine| section_depth(&l.line.text).is_some();
-        if !self.italic || !next.italic {
+        if !self.italic || !next.italic || self.size != next.size {
             return;
         }
-        match (self.style, next.style) {
-            (Style::Italic(size), Style::Plain) if size == next.size && !is_numbered(next) => {
+        // Text that is large on this page keeps its style: it may not be in the document.
+        if self.bold && !is_numbered(next) {
+            next.bold = true;
+            if next.style == Style::Plain {
                 next.style = self.style;
-                next.bold = true;
             }
-            (Style::Plain, Style::Italic(size)) if size == self.size && !is_numbered(self) => {
+        } else if !self.bold && !is_numbered(self) {
+            next.bold = false;
+            if let Style::Italic(_) = next.style {
                 next.style = Style::Plain;
-                next.bold = false;
             }
-            // Large on this page, but maybe not in the document.
-            (Style::Large(a), Style::Large(b)) if a == b && !is_numbered(self) => {
-                next.bold = false;
-            }
-            _ => {}
         }
     }
 

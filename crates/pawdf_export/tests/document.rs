@@ -1319,3 +1319,30 @@ fn italic_title_among_small_text_is_a_heading() {
         );
     }
 }
+
+#[test]
+fn widely_spaced_italic_sentence_among_small_text_is_no_heading() {
+    let doc = among_small_text([
+        ti(
+            10,
+            50,
+            700,
+            "Theorem 3.4. Let X be a space and f the map given by Theorem",
+        ),
+        ti(10, 50, 680, "2.1 and assume that the space X is connected"),
+    ]);
+    assert_eq!(levels(&doc), at(&[]));
+}
+
+#[test]
+fn italic_title_below_a_wrapped_one_among_small_text_is_a_heading() {
+    let doc = among_small_text([
+        ti(10, 50, 700, "2.1 Event selection in the") + &ti(10, 50, 688, "central region"),
+        ti(10, 50, 676, "2.1.1 Trigger requirements"),
+    ]);
+    let want = [
+        (2, "2.1 Event selection in the central region"),
+        (3, "2.1.1 Trigger requirements"),
+    ];
+    assert_eq!(levels(&doc), at(&want));
+}

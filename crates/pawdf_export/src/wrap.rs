@@ -39,7 +39,8 @@ pub(crate) fn join<'a>(
         }
         SetLine::lead_all(&mut block);
         joins = joins && one_heading(before, &block);
-        if !joins {
+        // A title that has no room for the block does not go on in it.
+        if !joins && before.last().is_some_and(|a| a.bold) {
             for (l, set) in block.iter_mut().zip(alone) {
                 (l.style, l.bold) = set;
             }
