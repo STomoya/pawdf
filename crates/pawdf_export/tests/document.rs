@@ -1,7 +1,7 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{h, m, p, runs, t, tb};
+use common::{h, m, p, runs, t, tb, ti};
 use pawdf_export::{Node, Options, PageExport, markdown, markdown_start};
 use pawdf_reader::{DiagnosticKind, Document};
 
@@ -1242,4 +1242,107 @@ fn turned_text_does_not_set_the_size_of_cut_paragraphs() {
 fn turned_note_does_not_go_on() {
     let first = [sideways(10, 100, 4), sideways(7, 400, 1)].concat();
     assert_eq!(continues(&[first, sideways(10, 100, 4)]), ["", ""]);
+}
+
+#[test]
+fn italic_titles_do_not_set_the_level_of_bold_ones() {
+    let page = [
+        tb(10, 50, 740, "1. Introduction"),
+        ti(10, 50, 660, "1.1 Aims"),
+        ti(10, 50, 580, "1.2 Methods"),
+        ti(10, 50, 500, "1.3 Data"),
+        tb(10, 50, 420, "References"),
+    ];
+    let want = [
+        (1, "1. Introduction"),
+        (2, "1.1 Aims"),
+        (2, "1.2 Methods"),
+        (2, "1.3 Data"),
+        (1, "References"),
+    ];
+    assert_eq!(levels(&headed(&[&page])), at(&want));
+}
+
+#[test]
+fn large_italic_titles_share_a_level() {
+    let page = [
+        t(18, 50, 740, "1 Introduction"),
+        ti(14, 50, 660, "1.1 Aims"),
+        ti(14, 50, 580, "1.2 Methods"),
+        ti(14, 50, 500, "Summary"),
+    ];
+    let want = [
+        (1, "1 Introduction"),
+        (2, "1.1 Aims"),
+        (2, "1.2 Methods"),
+        (2, "Summary"),
+    ];
+    assert_eq!(levels(&headed(&[&page])), at(&want));
+}
+
+/// A page of small text below these lines, in a document of larger text.
+fn among_small_text(lines: [String; 2]) -> Document {
+    let small: String = (0..12)
+        .map(|i| t(8, 50, 500 - 10 * i, "a line of small text on this page"))
+        .collect();
+    let text: String = (0..40)
+        .map(|i| t(10, 50, 740 - 12 * i, "a line of plain body text"))
+        .collect();
+    pages(&[lines.concat() + &small, text.clone(), text])
+}
+
+#[test]
+fn italic_sentence_among_small_text_is_no_heading() {
+    let doc = among_small_text([
+        ti(
+            10,
+            50,
+            700,
+            "Theorem 3.4. Let f be the map given by Theorem",
+        ),
+        ti(10, 50, 688, "2.1 and assume that the space X is connected"),
+    ]);
+    assert_eq!(levels(&doc), at(&[]));
+}
+
+#[test]
+fn italic_title_among_small_text_is_a_heading() {
+    for before in [
+        ti(10, 50, 700, "2. Results"),
+        ti(11, 50, 700, "A note on the text"),
+    ] {
+        let doc = among_small_text([before, ti(10, 50, 688, "2.1 Event selection")]);
+        let found = levels(&doc);
+        assert!(
+            found.iter().any(|(_, s)| s == "2.1 Event selection"),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn widely_spaced_italic_sentence_among_small_text_is_no_heading() {
+    let doc = among_small_text([
+        ti(
+            10,
+            50,
+            700,
+            "Theorem 3.4. Let X be a space and f the map given by Theorem",
+        ),
+        ti(10, 50, 680, "2.1 and assume that the space X is connected"),
+    ]);
+    assert_eq!(levels(&doc), at(&[]));
+}
+
+#[test]
+fn italic_title_below_a_wrapped_one_among_small_text_is_a_heading() {
+    let doc = among_small_text([
+        ti(10, 50, 700, "2.1 Event selection in the") + &ti(10, 50, 688, "central region"),
+        ti(10, 50, 676, "2.1.1 Trigger requirements"),
+    ]);
+    let want = [
+        (2, "2.1 Event selection in the central region"),
+        (3, "2.1.1 Trigger requirements"),
+    ];
+    assert_eq!(levels(&doc), at(&want));
 }

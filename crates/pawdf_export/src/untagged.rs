@@ -18,11 +18,18 @@ pub(crate) fn draft(
     draft::apply_actual_text(&mut content);
     let sizes = draft::sizes(&content);
     let fonts = headings::bold_fonts(&content);
-    let shown = content.glyphs.iter().filter(|g| !g.hidden);
-    let (_, bold) = draft::count_bold(shown, &fonts);
+    let italics = headings::italic_fonts(&content);
+    let shown = || content.glyphs.iter().filter(|g| !g.hidden);
+    let (_, bold) = draft::count_bold(shown(), &fonts);
+    let (_, italic) = draft::count_bold(shown(), &italics);
     let mut new = ruled_tables(&mut content, page, params, &mut diagnostics)?;
-    let (mut items, wide) =
-        draft::text_items(&content, page, params, Some(&fonts), &mut diagnostics)?;
+    let (mut items, wide) = draft::text_items(
+        &content,
+        page,
+        params,
+        Some((&fonts, &italics)),
+        &mut diagnostics,
+    )?;
     new.extend(draft::loose_images(&content, page, &[]));
     draft::insert(&mut items, new);
     Ok(Draft {
@@ -32,6 +39,7 @@ pub(crate) fn draft(
         sizes,
         wide,
         bold,
+        italic,
         diagnostics,
     })
 }

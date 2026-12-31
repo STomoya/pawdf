@@ -25,15 +25,27 @@ pub(crate) fn join<'a>(
     let lines: Vec<&Line> = blocks.iter().flatten().map(|l| l.line).collect();
     let mut out: Vec<Vec<SetLine>> = Vec::with_capacity(blocks.len());
     let mut start = 0_usize;
-    for block in blocks {
+    for mut block in blocks {
         let around = around(&lines, start);
         start += block.len();
-        let last = out.last().and_then(|b| b.last());
-        let joins = last.zip(block.first()).is_some_and(|(a, b)| {
-            a.continues(b, numbered)
-                && one_heading(out.last().map_or(&[], Vec::as_slice), &block)
-                && goes_on(a.line, b.line, around, content)
-        });
+        let before = out.last().map_or(&[][..], Vec::as_slice);
+        let alone: Vec<_> = block.iter().map(|l| (l.style, l.bold)).collect();
+        let mut joins = false;
+        if let (Some(a), Some(b)) = (before.last(), block.first_mut())
+            && goes_on(a.line, b.line, around, content)
+        {
+            a.lead(b);
+            joins = a.continues(b, numbered);
+        }
+        SetLine::lead_all(&mut block);
+        joins = joins && one_heading(before, &block);
+        // A title that has no room for the block does not go on in it.
+        if !joins && before.last().is_some_and(|a| a.bold) {
+            for (l, set) in block.iter_mut().zip(alone) {
+                (l.style, l.bold) = set;
+            }
+            SetLine::lead_all(&mut block);
+        }
         match out.last_mut() {
             Some(before) if joins => before.extend(block),
             _ => out.push(block),

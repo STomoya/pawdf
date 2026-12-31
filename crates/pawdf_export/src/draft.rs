@@ -34,6 +34,8 @@ pub(crate) struct Draft {
     pub wide: Sizes,
     /// How many characters of `sizes` are bold.
     pub bold: usize,
+    /// And italic.
+    pub italic: usize,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -53,7 +55,10 @@ pub(crate) enum Kind {
         size: u32,
         /// That of most of its characters.
         main: u32,
+        /// Whether it is bold, or an italic title.
         bold: bool,
+        /// Whether it is italic, and not bold.
+        italic: bool,
     },
     Node(Node),
 }
@@ -262,34 +267,37 @@ pub(crate) fn add_diagnostics(to: &mut Vec<Diagnostic>, from: Vec<Diagnostic>) {
 }
 
 /// The page's visible text in reading order: one item per layout block, but fewer where a wrapped
-/// line goes on in the next block, and more where a heading is set tight against other text. `bold` tells which of the page's fonts are; without it, the page is
+/// line goes on in the next block, and more where a heading is set tight against other text. `fonts` tells which of the page's fonts are bold and which are italic; without it, the page is
 /// tagged and its headings are not looked for. The second value counts the characters in wide lines.
 pub(crate) fn text_items(
     content: &PageContent,
     page: &Page,
     params: &Params,
-    bold: Option<&[bool]>,
+    fonts: Option<(&[bool], &[bool])>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(Vec<Item>, Sizes), Error> {
     let all = (0..content.glyphs.len()).collect();
     let layouts = group(content, page, params, &[all], diagnostics)?;
     let body = main_size(&sizes(content));
-    let fonts = bold.unwrap_or_default();
+    let (bold, italic) = fonts.unwrap_or_default();
     let set = |line| {
         let glyphs = || shown(line, content);
         let size = title_size(glyphs(), &line.text);
-        let whole = is_bold(glyphs(), fonts);
-        let edge = |g: Option<&Glyph>| !whole && g.is_some_and(|g| is_bold([g], fonts));
+        let whole = is_bold(glyphs(), bold);
+        let edge = |g: Option<&Glyph>| !whole && g.is_some_and(|g| is_bold([g], bold));
+        let italic = !whole && is_bold(glyphs(), italic);
+        let whole = whole || italic && headings::is_italic_title(&line.text);
         SetLine {
             line,
-            style: Style::new(&line.text, size, whole, body),
+            style: Style::new(&line.text, size, whole, italic, body),
             size,
             bold: whole,
+            italic,
             starts_bold: edge(glyphs().next()),
             ends_bold: edge(glyphs().last()),
         }
     };
-    let same = |a: &SetLine, b: &SetLine| a.continues(b, bold.is_some());
+    let same = |a: &SetLine, b: &SetLine| a.continues(b, fonts.is_some());
     let mut items = Vec::new();
     let mut wide = Sizes::new();
     for (i, layout) in layouts.iter().flatten().enumerate() {
@@ -301,12 +309,12 @@ pub(crate) fn text_items(
         let (mut found, mut start) = (Vec::new(), 0);
         let blocks = layout.blocks.iter();
         let blocks = blocks.map(|b| b.lines.iter().map(set).collect()).collect();
-        for mut lines in wrap::join(blocks, content, bold.is_some()) {
+        for mut lines in wrap::join(blocks, content, fonts.is_some()) {
             headings::keep_sentences(&mut lines);
             for part in lines.chunk_by(same) {
                 let first = start;
                 start += part.len();
-                let Some(mut item) = text_item(part, content, page, fonts, i > 0) else {
+                let Some(mut item) = text_item(part, content, page, bold, i > 0) else {
                     continue;
                 };
                 if let Kind::Text { main, .. } = item.kind {
@@ -364,7 +372,8 @@ fn text_item(
     }
     let glyphs = lines.iter().flat_map(|l| l.line.glyphs.iter().copied());
     let shown = || lines.iter().flat_map(|l| shown(l.line, content));
-    let bold = is_bold(shown(), bold);
+    let italic = lines.iter().all(|l| l.italic);
+    let bold = is_bold(shown(), bold) || italic && lines.first().is_some_and(|l| l.bold);
     // Turned text is a stamp or an axis label, never a heading.
     let (size, main) = match turned {
         true => (0, 0),
@@ -378,6 +387,7 @@ fn text_item(
             size,
             main,
             bold,
+            italic,
         },
         ends: None,
     })

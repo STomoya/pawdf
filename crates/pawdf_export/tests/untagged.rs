@@ -1,7 +1,7 @@
 mod common;
 
 use common::K::{El, Mc};
-use common::{cell, h, m, p, runs, t, table, tb};
+use common::{cell, h, m, p, runs, t, table, tb, ti};
 use pawdf_export::{Error, Node, Options, PageExport, html, markdown};
 use pawdf_reader::{DiagnosticKind, Rect};
 
@@ -1107,4 +1107,282 @@ fn table_with_horizontal_lines_only_replaces_its_text() {
         export(&c.concat()).nodes,
         [p("Above"), table(4, 3, cells.collect()), p("Below")]
     );
+}
+
+#[test]
+fn numbered_italic_line_is_a_heading() {
+    let c = [
+        ti(10, 50, 700, "4.1. Event selection"),
+        body(50, 680, 3),
+        ti(10, 50, 600, "4.1.2 Top control sample"),
+        body(50, 580, 6),
+    ]
+    .concat();
+    let out = export(&c);
+    let want = [
+        &h(2, "4.1. Event selection"),
+        &h(3, "4.1.2 Top control sample"),
+    ];
+    assert_eq!(headings(&out), want);
+}
+
+#[test]
+fn other_italic_lines_are_no_headings() {
+    let upright_number = "BT /F1 10 Tf 50 700 Td (2.1. ) Tj /F3 10 Tf (Let x be a point) Tj ET ";
+    for line in [
+        ti(10, 50, 700, "Event selection"),
+        ti(10, 50, 700, "1. Event selection"),
+        ti(10, 50, 700, "A. Event selection"),
+        ti(10, 50, 700, "A.1 Event selection"),
+        ti(10, 50, 700, "4.1 28.3"),
+        ti(10, 50, 700, "4.1 Event selection . . . . . . 12"),
+        ti(8, 50, 700, "4.1 Event selection"),
+        t(10, 50, 700, "4.1 Event selection"),
+        upright_number.to_owned(),
+    ] {
+        let out = export(&[line.as_str(), &body(50, 660, 6)].concat());
+        assert_eq!(headings(&out), Vec::<&Node>::new(), "{line}");
+    }
+}
+
+#[test]
+fn numbered_line_of_an_italic_text_is_no_heading() {
+    let text = body(50, 680, 6).replace("/F1", "/F3");
+    let out = export(&[ti(10, 50, 740, "4.1 Event selection"), text].concat());
+    assert_eq!(headings(&out), Vec::<&Node>::new());
+}
+
+#[test]
+fn italic_title_on_two_lines_is_one_heading() {
+    let want = [&h(2, "2.6 Boltzmann Machines and Belief Networks")];
+    for (x, y) in [(50, 688), (68, 685)] {
+        let c = [
+            ti(10, 50, 700, "2.6 Boltzmann Machines and"),
+            ti(10, x, y, "Belief Networks"),
+            body(50, 650, 6),
+        ];
+        assert_eq!(headings(&export(&c.concat())), want, "{x} {y}");
+    }
+}
+
+#[test]
+fn italic_title_does_not_take_other_text() {
+    let title = || ti(10, 50, 700, "2.6 Boltzmann Machines and");
+    let want = h(2, "2.6 Boltzmann Machines and");
+    for next in [
+        t(10, 50, 688, "Belief Networks"),
+        tb(10, 50, 688, "Belief Networks"),
+        tb(10, 68, 685, "Belief Networks"),
+    ] {
+        let out = export(&[title(), next.clone(), body(50, 650, 6)].concat());
+        assert_eq!(headings(&out).first(), Some(&&want), "{next}");
+    }
+    for next in [
+        ti(8, 50, 688, "Belief Networks"),
+        ti(11, 50, 688, "Belief Networks"),
+        ti(10, 50, 688, "1. Belief Networks"),
+    ] {
+        let out = export(&[title(), next.clone(), body(50, 650, 6)].concat());
+        assert_eq!(headings(&out), [&want], "{next}");
+    }
+    let out = export(&[title(), ti(10, 50, 688, "2.6.1 Belief"), body(50, 650, 6)].concat());
+    assert_eq!(headings(&out), [&want, &h(3, "2.6.1 Belief")]);
+}
+
+#[test]
+fn numbered_italic_paragraph_stays() {
+    let lines = [
+        "2.1 Let x be a point",
+        "of the space",
+        "that is near",
+        "to the edge",
+    ];
+    let text: String = (0..)
+        .zip(lines)
+        .map(|(i, s)| ti(10, 50, 700 - 12 * i, s))
+        .collect();
+    let out = export(&[text, body(50, 600, 6)].concat());
+    assert_eq!(out.nodes[0], p(&lines.join(" ")));
+}
+
+#[test]
+fn italic_list_item_does_not_take_the_next_text() {
+    let c = [
+        ti(10, 50, 700, "1. Boltzmann"),
+        ti(10, 68, 685, "Belief Networks"),
+        body(50, 650, 6),
+    ];
+    let out = export(&c.concat());
+    let want = [p("1. Boltzmann"), p("Belief Networks")];
+    assert_eq!(out.nodes[..2], want);
+}
+
+#[test]
+fn bold_italic_title_goes_on_in_bold() {
+    let first = t(10, 50, 700, "2.6 Boltzmann Machines and").replace("/F1", "/F4");
+    let c = [first, tb(10, 50, 688, "Belief Networks"), body(50, 650, 6)];
+    let want = h(2, "2.6 Boltzmann Machines and Belief Networks");
+    assert_eq!(headings(&export(&c.concat())), [&want]);
+}
+
+#[test]
+fn italic_text_shows_where_columns_start() {
+    let left = [
+        t(10, 50, 712, "Model A"),
+        t(10, 180, 712, "27.3"),
+        t(10, 50, 700, "Model B"),
+        tb(10, 242, 700, "28.4"),
+        ti(10, 50, 640, "An italic note"),
+    ];
+    let right = [
+        tb(10, 300, 700, "Results"),
+        ti(10, 300, 680, "Another italic note"),
+        body(320, 640, 9),
+    ];
+    let out = export(&[left.concat(), right.concat()].concat());
+    assert_eq!(headings(&out), [&h(1, "Results")], "{out:?}");
+}
+
+#[test]
+fn italic_text_is_not_cut_at_a_number() {
+    let first = "Theorem 3.4. Let X be a compact space and f the map given by Theorem";
+    let last = "2.1 and assume that the space X is connected";
+    let middle = "and that it is a map of all the points of the space as told in the";
+    for (step, lines) in [
+        (12, vec![first, last]),
+        (20, vec![first, last]),
+        (12, vec![first, middle, last]),
+    ] {
+        let text: String = (0..)
+            .zip(&lines)
+            .map(|(i, s)| ti(10, 50, 740 - step * i, s))
+            .collect();
+        let out = export(&[text, body(50, 600, 9)].concat());
+        assert_eq!(out.nodes[0], p(&lines.join(" ")), "{step}");
+    }
+}
+
+#[test]
+fn italic_line_in_an_upright_sentence_is_no_heading() {
+    let c = [
+        t(10, 50, 700, "The parts of it are listed in the"),
+        ti(10, 50, 688, "2.1 Software standard for the design"),
+        t(10, 50, 676, "of systems, which is out of print"),
+        body(50, 600, 9),
+    ];
+    assert_eq!(headings(&export(&c.concat())), Vec::<&Node>::new());
+}
+
+#[test]
+fn italic_title_stays_below_the_one_of_its_section() {
+    let c = [
+        ti(10, 50, 700, "4. Results"),
+        ti(10, 50, 688, "4.1. Event selection"),
+        body(50, 650, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "4.1. Event selection")]);
+}
+
+#[test]
+fn widely_spaced_italic_title_is_one_heading() {
+    let lines = [
+        "4.1. The selection of the events that are used in the search for the",
+        "background events",
+    ];
+    let c = [ti(10, 50, 740, lines[0]), ti(10, 50, 720, lines[1])].concat();
+    let out = export(&[c, body(50, 600, 9)].concat());
+    assert_eq!(headings(&out), [&h(2, &lines.join(" "))]);
+}
+
+#[test]
+fn large_number_joins_its_italic_title() {
+    let c = [
+        t(14, 50, 700, "2.1"),
+        ti(14, 100, 700, "Growth conditions"),
+        body(50, 650, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "2.1 Growth conditions")]);
+}
+
+#[test]
+fn italic_title_is_no_column_title() {
+    let c = [
+        tb(10, 50, 700, "Results"),
+        tb(10, 230, 700, "Methods"),
+        ti(10, 410, 700, "2.1 Data"),
+        body(50, 680, 9),
+        body(230, 680, 9),
+        body(410, 680, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out).len(), 3, "{out:?}");
+}
+
+#[test]
+fn italic_title_tight_below_a_paragraph_is_a_heading() {
+    let c = [
+        body(50, 724, 3),
+        ti(10, 50, 688, "4.1. Event selection"),
+        "BT /F1 10 Tf 50 676 Td (Events are chosen by hand) Tj ET ".to_owned(),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "4.1. Event selection")]);
+}
+
+#[test]
+fn large_italic_title_takes_its_next_line() {
+    let c = [
+        ti(14, 50, 700, "2.6 Boltzmann"),
+        ti(14, 74, 679, "Machines"),
+        body(50, 640, 9),
+    ];
+    let want = h(2, "2.6 Boltzmann Machines");
+    assert_eq!(headings(&export(&c.concat())), [&want]);
+}
+
+#[test]
+fn widely_spaced_italic_text_is_at_most_one_heading() {
+    let line = "everywhere in the space that is told in the text and is near to the edge";
+    let text: String = (0..6)
+        .map(|i| match i {
+            0 => ti(10, 50, 740, &format!("2.1 {line}")),
+            _ => ti(10, 50, 740 - 20 * i, line),
+        })
+        .collect();
+    let out = export(&[text, body(50, 580, 9), body(50, 400, 9)].concat());
+    assert_eq!(headings(&out).len(), 1, "{out:?}");
+}
+
+#[test]
+fn italic_line_after_a_hyphen_is_no_heading() {
+    let c = [
+        tb(10, 50, 700, "The rules of the inter-"),
+        ti(10, 50, 688, "2.1 Selection of events"),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert!(out.nodes.contains(&p("2.1 Selection of events")), "{out:?}");
+}
+
+#[test]
+fn italic_title_does_not_take_a_block_too_long_for_it() {
+    let line = "everywhere in the space that is told in the text and is near to the edge";
+    let text: String = (0..3).map(|i| ti(10, 50, 681 - 12 * i, line)).collect();
+    let title = format!("4.1 {line}");
+    let out = export(&[ti(10, 50, 700, &title), text, body(50, 580, 20)].concat());
+    assert_eq!(headings(&out), [&h(2, &title)], "{out:?}");
+}
+
+#[test]
+fn italic_title_below_a_smaller_note_is_a_heading() {
+    let c = [
+        ti(9, 50, 700, "A note on the table above"),
+        ti(10, 50, 688, "4.1. Event selection"),
+        body(50, 600, 9),
+    ];
+    let out = export(&c.concat());
+    assert_eq!(headings(&out), [&h(2, "4.1. Event selection")]);
 }
