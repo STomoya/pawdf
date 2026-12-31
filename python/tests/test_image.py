@@ -320,6 +320,19 @@ def test_unknown_filter_of_a_mask() -> None:
         to_pil(image)
 
 
+@pytest.mark.parametrize('name', [b'Unknown', b'DCTDecode'])
+def test_undecoded_palette(name: bytes) -> None:
+    """A palette left undecoded has no colors to show."""
+    palette = b'<< /Filter /%s /Length 6 >>\nstream\nNOISE!\nendstream' % name
+    entries = b'/Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 1 7 0 R]'
+    objects = (_xobject(entries, b'\x00\x01'), palette)
+    pdf = _pdf(b'/Im1 Do', b'<< /XObject << /Im1 6 0 R >> >>', extra=objects)
+    [image] = pawdf.Document(pdf)[0].content().images
+    assert (image.color_space, image.indexed) == ('unknown', None)
+    with pytest.raises(ValueError, match='unknown'):
+        to_pil(image)
+
+
 def test_damaged_data_is_samples() -> None:
     """What a known filter made of damaged data is real."""
     image = _image(b'0910x', (2, 1), extra=b'/Filter /ASCIIHexDecode')

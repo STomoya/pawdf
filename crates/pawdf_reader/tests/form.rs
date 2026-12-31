@@ -580,6 +580,31 @@ fn text_value_image_stream() {
     assert_eq!(f.diagnostics, [bad(10)]);
 }
 
+fn text_stream(filter: &str, data: &str) -> FormFields {
+    let len = data.len();
+    let value = format!("<< /Length {len} /Filter {filter} >>\nstream\n{data}\nendstream");
+    fields(
+        "10 0 R",
+        &[obj(10, "<< /T (x) /FT /Tx /V 11 0 R >>"), obj(11, &value)],
+    )
+}
+
+#[test]
+fn text_value_behind_an_unknown_filter() {
+    let f = text_stream("/Bogus", "hello");
+    assert!(values(&f).is_empty());
+    let kinds: Vec<_> = f.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [DiagnosticKind::UnknownFilter]);
+}
+
+#[test]
+fn damaged_text_value_is_used() {
+    let f = text_stream("/ASCIIHexDecode", "68656c6c6fx");
+    assert_eq!(values(&f), ["hello"]);
+    let kinds: Vec<_> = f.diagnostics.iter().map(|d| d.kind).collect();
+    assert_eq!(kinds, [DiagnosticKind::FilterError]);
+}
+
 #[test]
 fn shared_kids_array_cycle_is_cut() {
     let f = form(

@@ -3,8 +3,8 @@ mod common;
 use common::{one_page, stream};
 use pawdf_core::DiagnosticKind;
 use pawdf_reader::{
-    CcittParams, ColorSpace, ContentOptions, Document, ImageData, Matrix, PageContent, Point, Rect,
-    Segment, SoftMask,
+    CcittParams, ColorSpace, ColorSpaceFamily, ContentOptions, Document, ImageData, Location,
+    Matrix, PageContent, Point, Rect, Ref, Segment, SoftMask,
 };
 
 fn run(ops: &[u8], resources: &str, extra: &[(u32, &[u8])]) -> PageContent {
@@ -467,6 +467,55 @@ fn indexed_lookup_is_truncated_to_its_palette() {
         panic!("indexed")
     };
     assert_eq!(lookup.len(), 6);
+}
+
+fn with_palette(filter: &str, palette: &[u8]) -> PageContent {
+    let im = stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 1 6 0 R]",
+        b"\x00",
+    );
+    run(
+        b"/Im1 Do",
+        "<< /XObject << /Im1 5 0 R >> >>",
+        &[
+            (5, &im),
+            (6, &stream(&format!("/Filter {filter}"), palette)),
+        ],
+    )
+}
+
+#[test]
+fn palette_left_encoded_is_not_colors() {
+    for (filter, kind) in [
+        ("/Bogus", DiagnosticKind::UnknownFilter),
+        ("/DCTDecode", DiagnosticKind::BadObject),
+    ] {
+        let c = with_palette(filter, b"NOISE!");
+        let space = ColorSpace::Other {
+            family: ColorSpaceFamily::Unknown,
+            components: 1,
+        };
+        assert_eq!(c.images[0].color_space, Some(space), "{filter}");
+        assert_eq!(kinds(&c), [kind], "{filter}");
+        let at = Location::Stream {
+            obj: Ref {
+                num: 6,
+                generation: 0,
+            },
+            offset: 0,
+        };
+        assert_eq!(c.diagnostics[0].location, at, "{filter}");
+    }
+}
+
+#[test]
+fn damaged_palette_is_used() {
+    let c = with_palette("/ASCIIHexDecode", b"ff00000000ffx");
+    let Some(ColorSpace::Indexed { lookup, .. }) = &c.images[0].color_space else {
+        panic!("indexed")
+    };
+    assert_eq!(lookup, &[255, 0, 0, 0, 0, 255]);
+    assert_eq!(kinds(&c), [DiagnosticKind::FilterError]);
 }
 
 #[test]

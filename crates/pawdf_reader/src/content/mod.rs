@@ -245,20 +245,9 @@ impl<'a> Interp<'a> {
             self.diags.push(DiagnosticKind::BadObject, at);
             return None;
         };
-        let decoded = s.decode(at, &mut self.diags);
         // Undecodable bytes would only yield garbage operators; partial Flate output is kept.
-        if decoded.unknown {
-            return None;
-        }
-        if decoded.codec.is_some() {
-            self.diags.push(DiagnosticKind::UnknownFilter, at);
-            return None;
-        }
-        Some(parse_content(
-            &decoded.data,
-            Origin::Stream(r),
-            &mut self.diags,
-        ))
+        let data = s.decode_data(at, DiagnosticKind::UnknownFilter, &mut self.diags)?;
+        Some(parse_content(&data, Origin::Stream(r), &mut self.diags))
     }
 
     /// The named entry of a resource category, resolved.

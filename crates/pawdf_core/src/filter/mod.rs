@@ -147,6 +147,21 @@ impl Stream {
             unknown,
         }
     }
+
+    /// [`decode`](Self::decode) for data that is not an image: `None` if it is still encoded.
+    /// A codec filter is reported as `kind`.
+    pub fn decode_data(
+        &self,
+        location: Location,
+        kind: DiagnosticKind,
+        diags: &mut Diagnostics,
+    ) -> Option<Vec<u8>> {
+        let decoded = self.decode(location, diags);
+        if decoded.codec.is_some() {
+            diags.push(kind, location);
+        }
+        (decoded.codec.is_none() && !decoded.unknown).then_some(decoded.data)
+    }
 }
 
 /// Appends to `out`, failing with `TooLarge` once the cap is hit.

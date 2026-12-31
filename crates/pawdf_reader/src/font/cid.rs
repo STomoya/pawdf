@@ -183,10 +183,14 @@ pub(crate) fn load_type0(
             truetype::load(file, shared, desc, at, diags).map(|tt| {
                 let raw = descendant.and_then(|d| d.get(b"CIDToGIDMap"));
                 let map = match (raw, raw.map(|o| file.deref(o))) {
-                    (Some(Object::Ref(r)), Some(Object::Stream(s))) => Some(
-                        s.decode(Location::Stream { obj: *r, offset: 0 }, diags)
-                            .data,
-                    ),
+                    (Some(Object::Ref(r)), Some(Object::Stream(s))) => {
+                        let at = Location::Stream { obj: *r, offset: 0 };
+                        // Without a map, CIDs would be taken for glyphs.
+                        Some(
+                            s.decode_data(at, DiagnosticKind::BadFont, diags)
+                                .unwrap_or_default(),
+                        )
+                    }
                     (_, None | Some(Object::Null)) => None,
                     (_, Some(Object::Name(n))) if n.as_bytes() == b"Identity" => None,
                     _ => {
