@@ -180,7 +180,10 @@ fn resolve_depth(
                     Object::String(s) => s.clone(),
                     Object::Stream(s) => {
                         let at = Location::Stream { obj: *r, offset: 0 };
-                        s.decode(at, diags).data
+                        let Some(data) = s.decode_data(at, DiagnosticKind::BadObject, diags) else {
+                            return other(ColorSpaceFamily::Unknown, 1);
+                        };
+                        data
                     }
                     _ => return None,
                 },

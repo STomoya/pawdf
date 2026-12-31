@@ -302,7 +302,8 @@ pub enum ColorSpaceFamily {
     DeviceN,
     /// `Indexed`.
     Indexed,
-    /// Unrecognized, or `ICCBased` with an unusual component count.
+    /// Unrecognized, `ICCBased` with an unusual component count, or `Indexed` with a palette
+    /// that could not be decoded.
     Unknown,
 }
 

@@ -228,13 +228,16 @@ fn vertical_w2_tc_and_tj() {
 }
 
 fn identity_truetype(cid_to_gid: &str, program: &[u8], code: &[u8]) -> PageContent {
+    mapped_truetype(cid_to_gid, &stream("", &[0, 0, 0, 3]), program, code)
+}
+
+fn mapped_truetype(cid_to_gid: &str, map: &[u8], program: &[u8], code: &[u8]) -> PageContent {
     let (f, d) = type0(
         "/Identity-H",
         &format!("/CIDToGIDMap {cid_to_gid} /FontDescriptor 7 0 R"),
     );
     let desc = b"<< /Type /FontDescriptor /FontName /Foo /Flags 4 /FontFile2 8 0 R >>";
     let ff = stream("", program);
-    let map = stream("", &[0, 0, 0, 3]);
     let mut ops = b"BT /F1 1 Tf <".to_vec();
     ops.extend(
         code.iter()
@@ -250,7 +253,7 @@ fn identity_truetype(cid_to_gid: &str, program: &[u8], code: &[u8]) -> PageConte
             (6, d.as_bytes()),
             (7, desc),
             (8, &ff),
-            (9, &map),
+            (9, map),
         ],
     )
 }
@@ -264,6 +267,32 @@ fn identity_truetype_uses_font_cmap() {
     assert!(c.fonts[0].embedded);
     let c = identity_truetype("/Identity", &program, &[0, 3]);
     assert_eq!(texts(&c), ["\u{65E5}"]);
+}
+
+#[test]
+fn glyph_map_left_encoded_gives_no_text() {
+    let program = common::sfnt(&[(3, 1, &[(0x65E5, 3)])]);
+    for (filter, kind) in [
+        ("/Bogus", DiagnosticKind::UnknownFilter),
+        ("/DCTDecode", DiagnosticKind::BadFont),
+    ] {
+        let map = stream(&format!("/Filter {filter}"), &[0, 0, 0, 3, 0, 0, 0, 3]);
+        // Code 1 is glyph 3 by the encoded bytes, code 3 is by no map at all.
+        for code in [1, 3] {
+            let c = mapped_truetype("9 0 R", &map, &program, &[0, code]);
+            assert_eq!(texts(&c), ["\u{FFFD}"], "{filter}");
+            assert_eq!(kinds(&c), [kind, DiagnosticKind::UnmappedGlyph], "{filter}");
+        }
+    }
+}
+
+#[test]
+fn damaged_glyph_map_is_used() {
+    let program = common::sfnt(&[(3, 1, &[(0x65E5, 3)])]);
+    let map = stream("/Filter /ASCIIHexDecode", b"00000003x");
+    let c = mapped_truetype("9 0 R", &map, &program, &[0, 1]);
+    assert_eq!(texts(&c), ["\u{65E5}"]);
+    assert_eq!(kinds(&c), [DiagnosticKind::FilterError]);
 }
 
 #[test]

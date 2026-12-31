@@ -227,12 +227,8 @@ impl<'a> Walk<'a> {
             }
             // §12.7.5.3: a text field's value may be a text stream.
             (FieldKind::Text, Object::Stream(s)) => {
-                let decoded = s.decode(at, &mut self.cx.diags);
-                if decoded.codec.is_some() {
-                    self.cx.bad(at);
-                    return Vec::new();
-                }
-                vec![decode_text_string(&decoded.data)]
+                let data = s.decode_data(at, DiagnosticKind::BadFormField, &mut self.cx.diags);
+                data.iter().map(|d| decode_text_string(d)).collect()
             }
             (FieldKind::ComboBox | FieldKind::ListBox, Object::Array(items)) => items
                 .iter()
