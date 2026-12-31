@@ -260,7 +260,11 @@ pub(crate) fn load_font(
             && let Some(Object::Ref(r)) = desc.and_then(|d| d.get(b"FontFile"))
             && let Object::Stream(s) = file.resolve(*r)
         {
-            let program = s.decode(Location::Stream { obj: *r, offset: 0 }, diags);
+            let at = Location::Stream { obj: *r, offset: 0 };
+            let program = s.decode(at, diags);
+            if program.codec.is_some() {
+                diags.push(DiagnosticKind::BadFont, at);
+            }
             if let Some(t) = type1_builtin(&program.data) {
                 return t;
             }
@@ -432,6 +436,9 @@ fn embedded_cmap_in(
     };
     let mut own = Diagnostics::new();
     let decoded = s.decode(at, &mut own);
+    if decoded.codec.is_some() {
+        own.push(DiagnosticKind::BadCMap, at);
+    }
     let base = match s.dict.get(b"UseCMap") {
         Some(Object::Ref(b)) => Some(UseCMap::Stream(*b)),
         Some(Object::Name(n)) => Some(UseCMap::Name(n.as_bytes())),
@@ -784,6 +791,28 @@ mod tests {
         assert_eq!(text(&f, 65).as_deref(), Some("\u{391}"));
         assert!(f.info.embedded);
         assert_eq!(f.info.base_font, "ABCDEF+Foo");
+    }
+
+    #[test]
+    fn type1_program_behind_an_image_codec_is_reported() {
+        let load = |program: &[u8]| {
+            load(&[
+                (
+                    5,
+                    b"<< /Type /Font /Subtype /Type1 /BaseFont /Foo /FontDescriptor 6 0 R >>",
+                ),
+                (6, b"<< /Type /FontDescriptor /Flags 4 /FontFile 7 0 R >>"),
+                (7, &stream("/Filter /DCTDecode", program)),
+            ])
+        };
+        for (program, want) in [
+            (&b"/Encoding 256 array dup 65 /Alpha put"[..], "\u{391}"),
+            (b"NOISE", "A"),
+        ] {
+            let (f, kinds) = load(program);
+            assert_eq!(text(&f, 65).as_deref(), Some(want));
+            assert_eq!(kinds, [DiagnosticKind::BadFont]);
+        }
     }
 
     fn cff_font(
