@@ -2,7 +2,7 @@ mod common;
 
 use common::{one_page, stream};
 use pawdf_core::DiagnosticKind;
-use pawdf_reader::{Document, FontKind, Glyph, PageContent, WritingMode};
+use pawdf_reader::{Document, FontKind, Glyph, Location, PageContent, Ref, WritingMode};
 
 const FONT_RES: &str = "<< /Font << /F1 5 0 R >> >>";
 
@@ -91,6 +91,31 @@ fn identity_h_with_tounicode_and_dw() {
     assert_eq!(texts(&c), ["\u{65E5}", "\u{65E5}"]);
     assert!(close(c.glyphs[0].advance, 10.));
     at(&c.glyphs[1], 10., 0.);
+}
+
+#[test]
+fn cmap_behind_an_image_codec_is_reported() {
+    let (f, d) = type0("/Identity-H", "");
+    let f = f.replace("/DescendantFonts", "/ToUnicode 7 0 R /DescendantFonts");
+    let readable = b"1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <65E5> endbfchar";
+    for (data, text) in [(&readable[..], "\u{65E5}"), (b"NOISE", "\u{FFFD}")] {
+        let tu = stream("/Filter /DCTDecode", data);
+        let c = run(
+            b"BT /F1 10 Tf <0001> Tj ET",
+            &[(5, f.as_bytes()), (6, d.as_bytes()), (7, &tu)],
+        );
+        assert_eq!(texts(&c), [text]);
+        let at = Location::Stream {
+            obj: Ref {
+                num: 7,
+                generation: 0,
+            },
+            offset: 0,
+        };
+        let found = c.diagnostics.iter().filter(|d| d.location == at);
+        let kinds: Vec<_> = found.map(|d| d.kind).collect();
+        assert_eq!(kinds, [DiagnosticKind::BadCMap]);
+    }
 }
 
 #[test]
