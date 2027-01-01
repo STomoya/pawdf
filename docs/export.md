@@ -132,7 +132,7 @@ A heading has at most three lines, at least two letters or digits, and is one of
 | --- | --- |
 | **Large** | At least 1.2 times the body text size |
 | **Bold** | All bold, at least 0.95 times the body text size, on lines of its own |
-| **Italic** | All italic, at least 0.95 times the body text size, on lines of its own, and starts with a section number of two parts or more: `4.1 Data` |
+| **Italic** | All italic, at least 0.95 times the body text size, on lines of its own, and starts with a section number of two parts or more that begins with a digit: `4.1 Data`, not `A.1 Data` |
 
 The size is that of the title's first letter or of most of its characters, whichever is larger. Small capitals and note marks do not make a title small that way. A single large letter, such as a drop cap, does not count.
 
@@ -155,7 +155,7 @@ The size is that of the title's first letter or of most of its characters, which
 
 First, it is decided whether the document numbers its sections. It does when one of these holds:
 
-- Two headings have different numbers of two parts or more in the same chapter, such as `3.1` and `3.2`.
+- Two headings have different numbers of two parts or more in the same chapter, such as `3.1` and `3.2`. When only one page is exported, one such number is enough, as the others can be on other pages.
 - At least two headings have a number, the numbers only go up over the whole document, and no heading after the first of them looks more important than they do. The steps of a list fail this, as they start again at 1.
 
 A section number is `3`, `3.`, `3.2.1`, `A.` or `A.1`, followed by the title. A part has at most three digits, as a longer one is a year.
