@@ -47,6 +47,9 @@ for number, page in enumerate(export.markdown(doc)):
         picture.convert('RGBA').save(f'{number}-{index}.png')
 ```
 
+[How the export works](docs/export.md) explains the rules: what counts as a heading, a table or a page
+header, and what is known to be missed.
+
 ## Concurrency
 
 **Use threads.** One `Document` can be shared by any number of threads. Opening a file,

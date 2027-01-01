@@ -12,6 +12,7 @@ crates/pawdf_*/  # Pure Rust implementations.
 crates/pawdf_*/src/  # Rust codes.
 crates/pawdf_*/tests/  # Rust test codes.
 crates/pawdf_reader/data/  # Generated third-party data and its licenses. Regenerate with scripts/gen_reader_data.py (see README.md).
+docs/export.md  # How the export decides: every rule with its conditions, reasons and known limits.
 fuzz/  # cargo-fuzz targets. Outside the workspace, needs nightly. See fuzz/README.md for corpus rules.
 python/  # Python packages.
 python/pawdf/  # Python binding.
@@ -117,6 +118,7 @@ cargo +nightly fuzz run <target>
 - Before declaring a task done, run all checks in the Commands section (Rust and Python) and confirm they pass.
 - Never commit to `main`. Work on a feature branch and open a PR.
 - Use Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`).
+- Update `docs/export.md` in the same PR whenever a rule or a limit of the export changes, including its tables.
 - Stay in scope. Ask before touching anything outside the task. Never add PDF writing or editing features.
 
 ## Scratch pad
